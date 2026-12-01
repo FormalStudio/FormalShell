@@ -480,6 +480,7 @@ impl Theme {
             highlight: lit.spread,
             highlight_color: hex(lit.color),
             highlight_fade: lit.fade.unwrap_or(1.0),
+            fill: hex(card.fill),
         }
     }
 
@@ -827,6 +828,7 @@ mod tests {
             let ring = t.colors.get(ColorRole::Ring);
             assert_eq!(edge.active_color, format!("{}{:02x}", ring.to_hex(), byte(0.5)), "{mode}");
             assert_eq!(edge.thickness(), 2.0);
+            assert_eq!(edge.fill[..7], t.colors.get(ColorRole::Card).to_hex(), "{mode}");
             // The shell sends the edge with the rest of the window chrome.
             assert_eq!(crate::chrome::wm_chrome(&t.window_chrome()).edge, edge);
         }

@@ -2269,7 +2269,7 @@ fn the_g815s_three_displays() {
     let window = |app: &str| {
         let seen = state();
         let window = seen.windows.iter().find(|w| w.app_id == app).unwrap();
-        (window.workspace_id.clone(), window.rect.clone().unwrap())
+        (window.workspace_id.clone(), window.rect.unwrap())
     };
     let focused = || {
         let seen = state();
@@ -2749,24 +2749,44 @@ fn dragged(id: &str, from: formalwm_core::geom::Rect, path: &[((f64, f64), f64)]
     .unwrap()
 }
 
+/// The example's settings less its rule for the player: what is left names
+/// no picture in picture.
+fn unruled_pictures() -> String {
+    include_str!("../../example/settings.json")
+        .lines()
+        .filter(|line| !line.contains("[Ii]n[ -][Pp]icture"))
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
+/// The tab of a stashed picture, as the compositor is told of it and where
+/// the engine has it, global.
+fn tab_of(id: &str) -> Option<(formalwm_core::pip::Side, formalwm_core::geom::Rect)> {
+    use crate::windows::TAB;
+    let (anchor, tab) = ask(|engine| {
+        let win = engine.windows.get(id).ok_or("not a window")?;
+        let visual = engine.scene.visual(id).ok_or("not in the scene")?;
+        Ok((
+            win.handle.state(&TAB).get_untracked(),
+            engine.pip_tab(id, visual.rect),
+        ))
+    })
+    .unwrap();
+    assert_eq!(anchor.map(|anchor| anchor.side), tab.map(|tab| tab.side));
+    tab.map(|tab| (tab.side, tab.rect))
+}
+
 #[test]
 fn picture_in_picture() {
     use formalwm_core::model::{Big, Layer};
     let _turn = ONE_AT_A_TIME
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    // The example's settings less its rule for the player: what is left
-    // names no picture in picture.
-    let settings: String = include_str!("../../example/settings.json")
-        .lines()
-        .filter(|line| !line.contains("[Ii]n[ -][Pp]icture"))
-        .map(|line| format!("{line}\n"))
-        .collect();
     let mut session = Session::with_settings(
         "pip",
         HOST,
         &[test_display("TEST-1"), test_display("TEST-2")],
-        &settings,
+        &unruled_pictures(),
     );
     let on_a_corner = |seen: &Seen, output: &'static str| {
         let area = picture_area(output);
@@ -3030,21 +3050,18 @@ fn picture_in_picture() {
     dragged(&pip, from, &[((-40.0, 0.0), 16.0), ((-90.0, 0.0), 32.0)]);
     session.caught_up();
     let seen = look(&pip);
-    assert_eq!(
-        seen.rect.right(),
-        formalwm_core::pip::TAB,
-        "all but the tab is off screen"
-    );
+    assert!(seen.rect.right() < 0.0, "all of it is off screen");
+    let (side, tab) = tab_of(&pip).expect("a tab");
+    assert_eq!((side, tab.x), (formalwm_core::pip::Side::Left, 0.0));
     assert_ne!(focused().as_deref(), Some("Picture in picture"));
-    // A press on the tab brings it back.
-    session.state.refresh_window_decorations().unwrap();
-    session.roundtrip();
-    session.pointer_to(10.0, seen.rect.y + 40.0);
+    // A click on the tab brings it back.
+    session.pointer_to(10.0, tab.center().1);
     session.click();
     session.caught_up();
     let seen = look(&pip);
     assert_eq!(seen.rect.x, area.x);
     assert!(on_a_corner(&seen, "TEST-1"));
+    assert_eq!(tab_of(&pip), None);
 
     // Flicked at the edge another output is behind: it lands on that one.
     let from = seen.rect;
@@ -3223,13 +3240,12 @@ fn the_rules_and_the_shell_come_before_a_picture() {
     let _turn = ONE_AT_A_TIME
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let settings: String = include_str!("../../example/settings.json")
-        .lines()
-        .filter(|line| !line.contains("[Ii]n[ -][Pp]icture"))
-        .map(|line| format!("{line}\n"))
-        .collect();
-    let mut session =
-        Session::with_settings("pip-shell", HOST, &[test_display("TEST-1")], &settings);
+    let mut session = Session::with_settings(
+        "pip-shell",
+        HOST,
+        &[test_display("TEST-1")],
+        &unruled_pictures(),
+    );
     let renamed = |session: &mut Session, top: &xdg_toplevel::XdgToplevel, title: &str| {
         top.set_title(title.into());
         for _ in 0..3 {
@@ -3434,8 +3450,8 @@ fn a_rule_places_a_picture_in_picture() {
     let pip = id_of("Picture in picture");
     let seen = look(&pip);
     assert!(seen.pip && seen.pinned && seen.layer == Layer::Pip);
-    let (w, h) = ((WIDTH * 0.28).round(), (HEIGHT * 0.28).round());
-    assert_eq!((seen.rect.w, seen.rect.h), (w, h), "the rule's size");
+    // 28% of either side is a box of 287x215; a video of 16:9 fills it across.
+    assert_eq!((seen.rect.w, seen.rect.h), (287.0, 161.0));
     assert_eq!(
         (seen.rect.right(), seen.rect.bottom()),
         (WIDTH - 16.0, HEIGHT - 16.0),
@@ -3449,6 +3465,363 @@ fn a_rule_places_a_picture_in_picture() {
     session.caught_up();
     let (seen, area) = (look(&pip), picture_area("TEST-1"));
     assert_eq!((seen.rect.x, seen.rect.y), (area.x, area.y));
+}
+
+/// A player of `size` whose toplevel the test keeps, at rest as a picture.
+fn player(
+    session: &mut Session,
+    size: (i32, i32),
+) -> (wl_surface::WlSurface, xdg_toplevel::XdgToplevel, String) {
+    let (surface, top) = session.bare("Picture in picture");
+    session.commit(&surface);
+    session.draw(&surface, size.0, size.1);
+    settle();
+    session.caught_up();
+    (surface, top, id_of("Picture in picture"))
+}
+
+/// The pointer takes a picture where `at` says from its rect and lets it go
+/// `by` further on, its client drawing every size it is told.
+fn pulled(
+    session: &mut Session,
+    (surface, top): (&wl_surface::WlSurface, &xdg_toplevel::XdgToplevel),
+    at: impl Fn(formalwm_core::geom::Rect) -> (f64, f64),
+    by: (f64, f64),
+) {
+    let (x, y) = at(look(&id_of("Picture in picture")).rect);
+    session.pointer_to(x, y);
+    session.button(ButtonState::Pressed);
+    session.pointer_by(by.0, by.1);
+    session.caught_up();
+    let (w, h) = session.configured(top);
+    session.draw(surface, w, h);
+    session.button(ButtonState::Released);
+    settle();
+    session.caught_up();
+    let (w, h) = session.configured(top);
+    session.draw(surface, w, h);
+    settle();
+    session.caught_up();
+}
+
+#[test]
+fn a_picture_keeps_its_ratio_however_often_it_is_resized() {
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for scale in ["1", "1.25", "1.5", "1.6"] {
+        let host = format!(
+            r#"{{ "terminal": "foot", "outputs": [{{ "name": "TEST-1", "scale": {scale} }}] }}"#
+        );
+        let mut session = Session::with_settings(
+            "pip-ratio",
+            &host,
+            &[test_display("TEST-1")],
+            &unruled_pictures(),
+        );
+        let (surface, top, pip) = player(&mut session, (320, 180));
+        let size = |id: &str| {
+            let rect = look(id).rect;
+            (rect.w, rect.h)
+        };
+        assert_eq!(size(&pip), (320.0, 180.0), "at {scale}");
+        let area = picture_area("TEST-1");
+        // The band outside its frame: its left edge, its top, its corner.
+        let left = |rect: formalwm_core::geom::Rect| (rect.x - 6.0, rect.center().1);
+        let above = |rect: formalwm_core::geom::Rect| (rect.center().0, rect.y - 6.0);
+        let corner = |rect: formalwm_core::geom::Rect| (rect.x - 5.0, rect.y - 5.0);
+        let mut widths = std::collections::BTreeSet::new();
+        for turn in 0..24 {
+            let (dx, dy) = [(-13.0, 0.0), (9.0, -4.0), (0.0, -7.0), (3.0, 11.0)][turn % 4];
+            match turn % 3 {
+                0 => pulled(&mut session, (&surface, &top), left, (dx, dy)),
+                1 => pulled(&mut session, (&surface, &top), above, (dx, dy)),
+                _ => pulled(&mut session, (&surface, &top), corner, (dx, dy)),
+            }
+            let (w, h) = size(&pip);
+            widths.insert(w as i64);
+            assert_eq!(h, (w * 9.0 / 16.0).round(), "{w} at {scale}, turn {turn}");
+            assert_eq!(session.configured(&top), (w as i32, h as i32), "at {scale}");
+            let rect = look(&pip).rect;
+            assert!(
+                (rect.right() - area.right()).abs() <= 1.0
+                    && (rect.bottom() - area.bottom()).abs() <= 1.0,
+                "{rect:?} is in its corner of {area:?} at {scale}"
+            );
+        }
+        assert!(widths.len() > 10, "the hand had it: {widths:?}");
+        // Back to the width it opened at, it is what it opened as.
+        let (w, _) = size(&pip);
+        pulled(&mut session, (&surface, &top), left, (w - 320.0, 0.0));
+        assert_eq!(size(&pip), (320.0, 180.0), "at {scale}");
+
+        // As small and as large as it goes.
+        pulled(&mut session, (&surface, &top), left, (900.0, 0.0));
+        assert_eq!(size(&pip), (200.0, 113.0), "at {scale}");
+        pulled(&mut session, (&surface, &top), corner, (-900.0, -900.0));
+        let (w, h) = size(&pip);
+        assert!(w > 320.0 && w <= (area.w * 0.6).round(), "{w} at {scale}");
+        assert_eq!(h, (w * 9.0 / 16.0).round(), "at {scale}");
+    }
+}
+
+/// The ratio is the client's: one that draws a video of another shape has
+/// its picture follow, and one that will not be smaller is not asked to be.
+#[test]
+fn a_picture_follows_its_client_to_another_shape() {
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let host = r#"{ "terminal": "foot", "outputs": [{ "name": "TEST-1", "scale": 1.25 }] }"#;
+    let mut session = Session::with_settings(
+        "pip-shape",
+        host,
+        &[test_display("TEST-1")],
+        &unruled_pictures(),
+    );
+    let (surface, top, pip) = player(&mut session, (320, 180));
+    let left = |rect: formalwm_core::geom::Rect| (rect.x - 6.0, rect.center().1);
+    let area = picture_area("TEST-1");
+    let held = |id: &str| {
+        let rect = look(id).rect;
+        assert_eq!(rect.right(), area.right().round());
+        assert_eq!(rect.bottom(), area.bottom().round());
+        (rect.w, rect.h)
+    };
+    // A portrait video, in the corner the last one was in.
+    session.draw(&surface, 210, 280);
+    settle();
+    session.caught_up();
+    assert_eq!(held(&pip), (210.0, 280.0));
+    assert_eq!(session.configured(&top), (210, 280));
+    pulled(&mut session, (&surface, &top), left, (-30.0, 0.0));
+    assert_eq!(held(&pip), (240.0, 320.0));
+    // And back, drawn while the hand had the portrait one.
+    let (x, y) = left(look(&pip).rect);
+    session.pointer_to(x, y);
+    session.button(ButtonState::Pressed);
+    session.pointer_by(-9.0, 0.0);
+    session.caught_up();
+    session.draw(&surface, 384, 216);
+    assert_eq!(held(&pip), (249.0, 332.0), "the hand's");
+    session.button(ButtonState::Released);
+    settle();
+    session.caught_up();
+    assert_eq!(held(&pip), (384.0, 216.0));
+    // Told a size, it first draws one it was told before.
+    pulled(&mut session, (&surface, &top), left, (64.0, 0.0));
+    assert_eq!(held(&pip), (320.0, 180.0));
+    let (x, y) = left(look(&pip).rect);
+    session.pointer_to(x, y);
+    session.button(ButtonState::Pressed);
+    session.pointer_by(-32.0, 0.0);
+    session.caught_up();
+    session.button(ButtonState::Released);
+    settle();
+    session.draw(&surface, 320, 180);
+    settle();
+    session.caught_up();
+    assert_eq!(held(&pip), (352.0, 198.0), "a late buffer");
+
+    // It can be no narrower than this.
+    top.set_min_size(300, 0);
+    session.draw(&surface, 352, 198);
+    pulled(&mut session, (&surface, &top), left, (200.0, 0.0));
+    assert_eq!(held(&pip), (300.0, 169.0));
+
+    // Put somewhere over the socket it fills the box as far as it can.
+    let mut socket = session.socket();
+    let public = ask(|engine| Ok(engine.public(&pip))).unwrap();
+    let request = json!({ "id": public, "x": 10, "y": 10, "width": 400, "height": 400 });
+    session.call(&mut socket, proto::method::WINDOW_PLACE, request);
+    session.caught_up();
+    let rect = look(&pip).rect;
+    assert_eq!((rect.x, rect.y, rect.w, rect.h), (10.0, 10.0, 400.0, 225.0));
+}
+
+#[test]
+fn a_stashed_picture_leaves_a_tab_that_brings_it_back() {
+    use formalwm_core::pip::{Side, TAB};
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for (scale, framed) in [(1.0, true), (1.25, true), (1.6, true), (1.25, false)] {
+        let host = format!(
+            r#"{{ "terminal": "foot", "outputs": [{{ "name": "TEST-1", "scale": {scale} }}] }}"#
+        );
+        let mut session = Session::with_settings(
+            "pip-stash",
+            &host,
+            &[test_display("TEST-1")],
+            &unruled_pictures(),
+        );
+        rule(
+            "Picture in picture",
+            rules::Effect {
+                frame: Some(framed),
+                ..Default::default()
+            },
+        );
+        let output = ask(|engine| {
+            let output = engine.model.output("TEST-1").ok_or("no output")?;
+            Ok(output.geo.rect)
+        })
+        .unwrap();
+        let width = output.w;
+        let term = session.open("term");
+        session.draw(&term, 400, 300);
+        let term_id = id_of("term");
+        let (surface, top, pip) = player(&mut session, (320, 180));
+        let hit = |session: &Session, at: (f64, f64)| session.state.window_id_under(at.into());
+
+        for side in [Side::Right, Side::Left] {
+            let way = if side == Side::Right { 1.0 } else { -1.0 };
+            if side == Side::Left {
+                let from = look(&pip).rect;
+                let across = picture_area("TEST-1").x - from.x;
+                dragged(&pip, from, &[((across, 0.0), 800.0)]);
+                session.caught_up();
+            }
+            let rest = look(&pip).rect;
+            let stash = |session: &mut Session| {
+                let from = look(&pip).rect;
+                let path = [((way * 40.0, 0.0), 16.0), ((way * 90.0, 0.0), 32.0)];
+                dragged(&pip, from, &path);
+                session.caught_up();
+                session.caught_up();
+            };
+            stash(&mut session);
+            let seen = look(&pip);
+            assert!(
+                seen.rect.x > width || seen.rect.right() < 0.0,
+                "off screen: {:?}",
+                seen.rect
+            );
+            assert!(!seen.idle && seen.live, "it goes on playing");
+            let (on, tab) = tab_of(&pip).expect("a tab");
+            assert_eq!((on, tab.w, tab.h), (side, TAB.0, TAB.1));
+            let edge = if side == Side::Right {
+                width - TAB.0
+            } else {
+                0.0
+            };
+            assert!((tab.x - edge).abs() < 0.01, "{} at {scale}", tab.x);
+            // Its box is the picture's and nothing around it is.
+            let centre = tab.center();
+            for dx in [-TAB.0 / 2.0 + 2.0, 0.0, TAB.0 / 2.0 - 2.0] {
+                let at = (centre.0 + dx, centre.1);
+                assert_eq!(hit(&session, at).as_deref(), Some(pip.as_str()), "{at:?}");
+                assert!(session.state.surface_under(at.into()).is_none());
+            }
+            for (dx, dy) in [
+                (-way * (TAB.0 / 2.0 + 3.0), 0.0),
+                (0.0, TAB.1 / 2.0 + 3.0),
+                (0.0, -TAB.1 / 2.0 - 3.0),
+            ] {
+                let at = (centre.0 + dx, centre.1 + dy);
+                assert_ne!(hit(&session, at).as_deref(), Some(pip.as_str()), "{at:?}");
+            }
+
+            // A click on it.
+            session.pointer_to(centre.0, centre.1);
+            session.click();
+            session.caught_up();
+            assert_eq!(look(&pip).rect, rest, "{side:?} at {scale}");
+            assert_eq!(tab_of(&pip), None);
+
+            // Pulled inward, the picture is in the hand.
+            stash(&mut session);
+            session.pointer_to(centre.0, centre.1);
+            session.button(ButtonState::Pressed);
+            session.pointer_by(-way * 12.0, 0.0);
+            session.state.refresh_window_decorations().unwrap();
+            session.roundtrip();
+            let held = look(&pip).rect;
+            for _ in 0..3 {
+                session.pointer_by(-way * 30.0, 0.0);
+                session.state.refresh_window_decorations().unwrap();
+                session.roundtrip();
+            }
+            let moved = look(&pip).rect.x - held.x;
+            assert!(
+                (moved + way * 90.0).abs() <= 30.0,
+                "under the hand: {moved}"
+            );
+            std::thread::sleep(Duration::from_millis(150));
+            session.button(ButtonState::Released);
+            session.caught_up();
+            assert_eq!(look(&pip).rect, rest, "{side:?} at {scale}");
+
+            // Let go where it was taken, it stays behind its edge.
+            stash(&mut session);
+            session.pointer_to(centre.0, centre.1);
+            session.button(ButtonState::Pressed);
+            for dx in [-way * 14.0, way * 14.0] {
+                session.pointer_by(dx, 0.0);
+                session.state.refresh_window_decorations().unwrap();
+                session.roundtrip();
+            }
+            std::thread::sleep(Duration::from_millis(150));
+            session.button(ButtonState::Released);
+            session.caught_up();
+            assert!(tab_of(&pip).is_some(), "{side:?} at {scale}");
+
+            // A tap, and a finger that pulls it inward.
+            let (x, y) = centre;
+            session
+                .state
+                .inject_touch(VirtualTouch::Down { id: 0, x, y });
+            session.roundtrip();
+            session.state.inject_touch(VirtualTouch::Up { id: 0 });
+            session.roundtrip();
+            session.caught_up();
+            assert_eq!(look(&pip).rect, rest, "{side:?} at {scale}");
+            stash(&mut session);
+            session
+                .state
+                .inject_touch(VirtualTouch::Down { id: 0, x, y });
+            session.roundtrip();
+            for step in 1..=5 {
+                let x = x - way * 20.0 * f64::from(step);
+                session
+                    .state
+                    .inject_touch(VirtualTouch::Motion { id: 0, x, y });
+                session.roundtrip();
+            }
+            assert!(session.state.touch.taken());
+            session.state.inject_touch(VirtualTouch::Up { id: 0 });
+            session.roundtrip();
+            session.caught_up();
+            assert_eq!(look(&pip).rect, rest, "{side:?} at {scale}");
+        }
+
+        // Over a fullscreen window, and gone with its client.
+        ask(|engine| {
+            engine.toggle_fullscreen(&term_id);
+            Ok(())
+        })
+        .unwrap();
+        for _ in 0..3 {
+            session.roundtrip();
+            session.state.refresh_window_decorations().unwrap();
+        }
+        session.draw(&term, output.w.ceil() as i32, output.h.ceil() as i32);
+        session.caught_up();
+        let from = look(&pip).rect;
+        dragged(&pip, from, &[((-40.0, 0.0), 16.0), ((-90.0, 0.0), 32.0)]);
+        session.caught_up();
+        session.caught_up();
+        let at = tab_of(&pip).expect("a tab").1.center();
+        assert_eq!(hit(&session, at).as_deref(), Some(pip.as_str()));
+        let first = session.state.space.outputs().next().cloned().unwrap();
+        assert!(!session.state.output_has_topmost_fullscreen_window(&first));
+        top.destroy();
+        surface.destroy();
+        session.roundtrip();
+        session.caught_up();
+        assert_eq!(hit(&session, at).as_deref(), Some(term_id.as_str()));
+        assert!(ask(|engine| Ok(engine.model.window(&pip).is_none())).unwrap());
+    }
 }
 
 #[test]
@@ -3924,6 +4297,7 @@ fn a_window_wears_the_panel_edge_and_focus_tints_its_stroke() {
         highlight: 1.0,
         highlight_color: "#ffffff1f".into(),
         highlight_fade: 0.0,
+        ..Default::default()
     };
     let theme = proto::Theme {
         chrome: proto::Chrome {

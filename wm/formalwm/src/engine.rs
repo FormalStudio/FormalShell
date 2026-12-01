@@ -8,6 +8,7 @@ use formalwm_core::{
     color::Rgba,
     model::{Layer, Model, WorkspaceSpec},
     motion::Clocks,
+    pip::{Side, Tab},
     rules,
     scene::{Scene, Visual},
     settings::Settings,
@@ -15,7 +16,7 @@ use formalwm_core::{
 use fs_wm_proto as proto;
 use shojiwm_rs::{ipc::IpcServer, prelude::*};
 
-use crate::{drag, gestures, handover, overview, pip, stage, windows};
+use crate::{drag, gestures, handover, overview, pip, pip::TabAnchor, stage, windows};
 
 /// One window the compositor has: its handle and what the rules gave it.
 pub struct Win {
@@ -87,10 +88,26 @@ pub struct Look {
     pub border: f64,
     pub rounding: f64,
     pub shadow: Option<(BoxShadow, BoxShadow)>,
+    pub tab: TabLook,
     /// How long the colours take between focused and not, and on what
     /// curve; no time at all with motion off.
     pub tint: (f64, [f64; 4]),
 }
+
+/// A stashed picture's tab: a card of the shell's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TabLook {
+    pub fill: Color,
+    /// The fill under the pointer.
+    pub hover: Color,
+    pub line: Color,
+    pub ink: Color,
+    /// How long the hover takes, and on what curve.
+    pub fade: (f64, [f64; 4]),
+}
+
+/// How much of the ink is in a tab's fill under the pointer.
+const TAB_WASH: f64 = 0.08;
 
 /// The signals the compositions read; they never read the engine itself,
 /// which may be in the middle of a turn when they run.
@@ -216,6 +233,15 @@ pub fn look_of(theme: &proto::Theme) -> Look {
     let edge = &chrome.edge;
     let stroke = edge.width.max(0.0);
     let lit = edge.highlight.max(0.0);
+    let motion = &chrome.motion;
+    let clock = |family: proto::Family| {
+        let ms = if motion.enabled { family.ms } else { 0.0 };
+        (ms, family.curve)
+    };
+    // Over any window's picture, where the card's translucency would not read.
+    let [r, g, b, _] = resolve(&edge.fill).0;
+    let fill = Rgba([r, g, b, 1.0]);
+    let ink = resolve("foreground");
     Look {
         active: color(resolve(&edge.active_color)),
         inactive: color(resolve(&edge.color)),
@@ -235,14 +261,14 @@ pub fn look_of(theme: &proto::Theme) -> Look {
                 shade(&chrome.shadow_inactive_color),
             )
         }),
-        tint: (
-            if chrome.motion.enabled {
-                chrome.motion.families.effects_slow.ms
-            } else {
-                0.0
-            },
-            chrome.motion.families.effects_slow.curve,
-        ),
+        tab: TabLook {
+            fill: color(fill),
+            hover: color(fill.mix(&ink, TAB_WASH)),
+            line: color(resolve(&edge.color)),
+            ink: color(ink),
+            fade: clock(motion.families.effects_fast),
+        },
+        tint: clock(motion.families.effects_slow),
     }
 }
 
@@ -391,10 +417,13 @@ impl Engine {
             window.state(&windows::CLIENT).set(None);
             return None;
         }
+        // A picture's client is told its size and not held to it: one that
+        // draws another has a video of another shape.
+        let pip = visual.layer == Layer::Pip;
         let float = matches!(visual.layer, Layer::Float | Layer::Pinned);
         window
             .state(&windows::FORCE)
-            .set(!float || win.effect.size.is_some());
+            .set(!pip && (!float || win.effect.size.is_some()));
         let full = visual.layer == Layer::Fullscreen;
         let grow = if full { 0.0 } else { self.frame_of(&visual.id) };
         let (w, h) = visual.size;
@@ -404,11 +433,15 @@ impl Engine {
         // Under the overview the scene's box goes through its lens.
         // A picture in picture is the output's and not a workspace's: the
         // overview leaves it where it is, over the panels.
-        let pip = visual.layer == Layer::Pip;
         let lens = self
             .lens(&visual.output)
             .filter(|_| !matches!(visual.layer, Layer::Overlay | Layer::Pip));
-        let rect = self.stretched(visual);
+        let tab = pip.then(|| self.pip_tab(&visual.id, visual.rect)).flatten();
+        // The compositor draws no popup of a transformed window.
+        let rect = match tab {
+            Some(_) => visual.rect,
+            None => self.stretched(visual),
+        };
         let drawn = match lens {
             Some((lens, area)) => lens
                 .map(rect.translate(-area.x, -area.y), visual.lane)
@@ -429,6 +462,7 @@ impl Engine {
             (w + 2.0 * grow).round(),
             (h + 2.0 * grow).round(),
         ));
+        self.write_tab(window, visual, tab, x, x + (w + 2.0 * grow).round());
         window.state(&windows::XFORM).set(ManagedTransform {
             origin_x: 0.0,
             origin_y: 0.0,
@@ -450,10 +484,11 @@ impl Engine {
             .state(&windows::Z)
             .set(z_of(visual.layer, visual.order));
         // A picture shows on the output it is leaving and the one it is
-        // coming to at once.
+        // coming to at once. One with its tab out is off every output, which
+        // would leave the tab no scale of its own.
         window
             .state(&windows::OUTPUTS)
-            .set((!pip).then(|| vec![visual.output.clone()]));
+            .set((!pip || tab.is_some()).then(|| vec![visual.output.clone()]));
         window.state(&windows::PIP).set(pip);
         // The overview shows the workspaces the output is not on as well.
         let shown = match lens {
@@ -466,6 +501,30 @@ impl Engine {
             .state(&windows::LIVE)
             .set(visual.visible && !overview && !held);
         Some((w.round(), h.round()))
+    }
+
+    /// A picture's tab, from the sides of its frame.
+    fn write_tab(&self, window: Window, visual: &Visual, tab: Option<Tab>, left: f64, right: f64) {
+        let overview = self.overview.progress.on(&visual.output).clamp(0.0, 1.0);
+        let anchor = tab.map(|tab| TabAnchor {
+            side: tab.side,
+            overhang: if tab.attached {
+                self.signals.look.get_untracked().rounding + 2.0
+            } else {
+                0.0
+            },
+        });
+        window.state(&windows::TAB).set(anchor);
+        let (Some(tab), Some(anchor)) = (tab, anchor) else {
+            return;
+        };
+        window.state(&windows::TAB_OFFSET).set(match tab.side {
+            Side::Left => tab.rect.x - anchor.overhang - right,
+            Side::Right => left - tab.rect.right() - anchor.overhang,
+        });
+        window
+            .state(&windows::TAB_SHOWN)
+            .set(tab.shown * (1.0 - overview));
     }
 
     /// How far a window's frame reaches out of its client: nothing for one

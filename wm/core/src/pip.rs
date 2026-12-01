@@ -1,7 +1,8 @@
 //! Picture in picture: which windows are one, the corners one rests in, where
-//! a release carries it, the edge it stashes behind, and what a pinch does to
-//! its size. A picture belongs to an output and not to a workspace: it is
-//! drawn over every window of the output, fullscreen ones included.
+//! a release carries it, the edge it stashes behind and the tab it leaves
+//! there, and what a pinch and a resize do to its size. A picture belongs to
+//! an output and not to a workspace: it is drawn over every window of the
+//! output, fullscreen ones included.
 
 use crate::{
     geom::Rect,
@@ -17,8 +18,20 @@ pub const SPRING: SpringParams = SpringParams {
 
 /// How far a finger travels before a touch is a drag and not a tap.
 pub const SLOP: f64 = 10.0;
-/// What a stashed picture leaves on screen.
-pub const TAB: f64 = 28.0;
+/// The tab a stashed picture leaves on screen, across and down.
+pub const TAB: (f64, f64) = (32.0, 88.0);
+/// How far past its edge a stashed picture rests, so its frame and cast are
+/// off screen too.
+const CLEAR: f64 = 32.0;
+/// The tab comes in as a picture on its way out has this much left on screen.
+const REVEAL: f64 = 48.0;
+/// A pull or a flick on the tab carried this far inward brings the picture
+/// back.
+const PULL: f64 = 40.0;
+/// A hand this near an outer edge, with the picture past it, is pushing it
+/// out: a pointer stops at the edge, so the picture's middle may never get
+/// there.
+const PUSH: f64 = 2.0;
 /// The speed toward an outer edge, in pixels a second, at which a release
 /// stashes the picture there.
 pub const STASH_SPEED: f64 = 900.0;
@@ -125,6 +138,91 @@ impl Limits {
     pub fn size(&self, width: f64) -> (f64, f64) {
         (width, width / self.aspect)
     }
+
+    /// The whole pixels of a picture as wide as `width` where the limits let
+    /// it. The height is the ratio's and not the last height's, so a
+    /// thousand resizes are as exact as one.
+    pub fn whole(&self, width: f64) -> (f64, f64) {
+        let width = self.clamp(width).round().max(1.0);
+        (width, (width / self.aspect).round().max(1.0))
+    }
+
+    /// The whole pixels of a picture that fits in `room`.
+    pub fn within(&self, room: (f64, f64)) -> (f64, f64) {
+        self.whole(room.0.min(room.1 * self.aspect))
+    }
+}
+
+/// Whether a window of `size` has the shape `aspect`, as far as whole pixels
+/// can.
+pub fn shaped(size: (f64, f64), aspect: f64) -> bool {
+    (size.0 - size.1 * aspect).abs() <= aspect.max(1.0) + 0.5
+}
+
+/// The edges of a picture a hand resizes it by.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Edges {
+    pub left: bool,
+    pub right: bool,
+    pub top: bool,
+    pub bottom: bool,
+}
+
+/// A picture of `start` with `edges` pulled to `to`, at its own ratio. What
+/// the hand does not have stays: the opposite edge or corner, and the edge
+/// nearer the middle of `area` gives on the axis nobody pulls, so a picture
+/// in a corner grows out of that corner. A corner goes to the size nearest
+/// to where it was pulled.
+pub fn resize(start: Rect, to: Rect, edges: Edges, limits: Limits, area: Rect) -> Rect {
+    let across = edges.left || edges.right;
+    let down = edges.top || edges.bottom;
+    let aspect = limits.aspect;
+    let wanted = match (across, down) {
+        (true, false) => to.w,
+        (false, true) => to.h * aspect,
+        (true, true) => (to.w * aspect + to.h) * aspect / (aspect * aspect + 1.0),
+        (false, false) => start.w,
+    };
+    let (w, h) = limits.whole(wanted);
+    let (middle, centre) = (area.center(), start.center());
+    let from_right = edges.left || !edges.right && centre.0 > middle.0;
+    let from_bottom = edges.top || !edges.bottom && centre.1 > middle.1;
+    Rect::new(
+        if from_right {
+            start.right() - w
+        } else {
+            start.x
+        },
+        if from_bottom {
+            start.bottom() - h
+        } else {
+            start.y
+        },
+        w,
+        h,
+    )
+}
+
+/// A picture of `size` in place of `rect`, held to the edges of `area` that
+/// `rect` is nearest to.
+pub fn reshape(rect: Rect, size: (f64, f64), area: Rect) -> Rect {
+    let at = |start: f64, len: f64, new: f64, low: f64, high: f64| {
+        let (before, after) = (start - low, high - start - len);
+        let slack = len - new;
+        if (before - after).abs() < 1.0 {
+            start + (slack / 2.0).round()
+        } else if before > after {
+            start + slack
+        } else {
+            start
+        }
+    };
+    Rect::new(
+        at(rect.x, rect.w, size.0, area.x, area.right()),
+        at(rect.y, rect.h, size.1, area.y, area.bottom()),
+        size.0,
+        size.1,
+    )
 }
 
 /// An output as a picture sees it.
@@ -132,11 +230,24 @@ impl Limits {
 pub struct Screen {
     /// Global logical.
     pub rect: Rect,
-    /// What the layers leave free, less the gap a picture keeps to it.
+    /// What the layers leave free.
+    pub usable: Rect,
+    /// `usable` less the gap a picture keeps to it.
     pub area: Rect,
     /// No other output continues past this side, so a picture can hide there.
     pub stash_left: bool,
     pub stash_right: bool,
+}
+
+/// What a stashed picture leaves on screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tab {
+    pub side: Side,
+    pub rect: Rect,
+    /// It hangs off the output's edge, and only its inner corners show.
+    pub attached: bool,
+    /// How far it has come in, up to 1.
+    pub shown: f64,
 }
 
 /// The screens of these outputs, each given as its rect and what its layers
@@ -155,6 +266,7 @@ pub fn screens(outputs: &[(Rect, Rect)], margin: f64) -> Vec<Screen> {
         .iter()
         .map(|(rect, usable)| Screen {
             rect: *rect,
+            usable: *usable,
             area: usable.inset(margin),
             stash_left: !beside(rect, rect.x - 1.0),
             stash_right: !beside(rect, rect.right()),
@@ -194,11 +306,11 @@ impl Screen {
     pub fn stash(&self, side: Side, down: f64, size: (f64, f64)) -> Rect {
         let (w, h) = size;
         let x = match side {
-            Side::Left => self.rect.x + TAB - w,
-            Side::Right => self.rect.right() - TAB,
+            Side::Left => (self.rect.x - CLEAR - w).floor(),
+            Side::Right => (self.rect.right() + CLEAR).ceil(),
         };
         let y = self.area.y + down.clamp(0.0, 1.0) * self.travel(h);
-        Rect::new(x.round(), y.round(), w, h)
+        Rect::new(x, y.round(), w, h)
     }
 
     pub fn rest(&self, rest: Rest, size: (f64, f64)) -> Rect {
@@ -208,14 +320,54 @@ impl Screen {
         }
     }
 
-    /// The strip of a stashed picture that is still on screen.
-    pub fn tab(&self, side: Side, down: f64, size: (f64, f64)) -> Rect {
-        let rect = self.stash(side, down, size);
-        let x = match side {
-            Side::Left => self.rect.x,
-            Side::Right => self.rect.right() - TAB,
+    fn stashes(&self, side: Side) -> bool {
+        match side {
+            Side::Left => self.stash_left,
+            Side::Right => self.stash_right,
+        }
+    }
+
+    /// The tab of a picture drawn at `rect`, once it is far enough past an
+    /// edge it can stash behind: it comes in as the rest of the picture goes.
+    /// On the output's own edge it hangs off that; where a bar of the shell
+    /// is along the edge it stands clear of the bar, over the windows.
+    pub fn tab(&self, rect: Rect) -> Option<Tab> {
+        let left_on = |side| match side {
+            Side::Left => rect.right() - self.rect.x,
+            Side::Right => self.rect.right() - rect.x,
         };
-        Rect::new(x, rect.y, TAB, rect.h)
+        let side = [Side::Left, Side::Right]
+            .into_iter()
+            .find(|side| self.stashes(*side) && left_on(*side) < REVEAL)?;
+        let shown = ((REVEAL - left_on(side)) / (REVEAL + CLEAR)).min(1.0);
+        let (bar, x) = match side {
+            Side::Left => (self.usable.x > self.rect.x, self.area.x),
+            Side::Right => (
+                self.usable.right() < self.rect.right(),
+                self.area.right() - TAB.0,
+            ),
+        };
+        let x = match side {
+            _ if bar => x,
+            Side::Left => self.rect.x,
+            Side::Right => self.rect.right() - TAB.0,
+        };
+        let slide = (1.0 - shown) * TAB.0 / 2.0;
+        let y = rect.center().1 - TAB.1 / 2.0;
+        Some(Tab {
+            side,
+            rect: Rect::new(
+                match side {
+                    Side::Left => x - slide,
+                    Side::Right => x + slide,
+                },
+                y,
+                TAB.0,
+                TAB.1,
+            ),
+            attached: !bar,
+            shown,
+        })
     }
 
     fn nearest_corner(&self, at: (f64, f64)) -> Corner {
@@ -249,11 +401,26 @@ pub fn screen_at(screens: &[Screen], at: (f64, f64)) -> Option<usize> {
         })
 }
 
-/// Where a picture let go at `rect` with `velocity` (pixels a second) comes
-/// to rest: the screen and the place on it. It goes where its speed would
-/// carry it, to the nearest corner there. Past an edge no output continues
-/// behind, at speed or dragged halfway off, it stashes.
-pub fn land(screens: &[Screen], rect: Rect, velocity: (f64, f64)) -> Option<(usize, Rest)> {
+/// How a hand let a picture go.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Release {
+    /// Pixels a second.
+    pub velocity: (f64, f64),
+    /// Where the hand was, none when the picture was taken out of it.
+    pub hand: Option<(f64, f64)>,
+}
+
+/// Where a picture let go at `rect` comes to rest: the screen and the place
+/// on it. It goes where its speed would carry it, to the nearest corner
+/// there. Past an edge no output continues behind, at speed, dragged halfway
+/// off or pushed against the edge, it stashes. One `from` a stash only has to
+/// be pulled off its edge to come back.
+pub fn land(
+    screens: &[Screen],
+    rect: Rect,
+    Release { velocity, hand }: Release,
+    from: Option<Side>,
+) -> Option<(usize, Rest)> {
     let centre = rect.center();
     let carried = (
         centre.0 + project(velocity.0),
@@ -265,49 +432,44 @@ pub fn land(screens: &[Screen], rect: Rect, velocity: (f64, f64)) -> Option<(usi
         .position(|screen| screen.rect.contains(carried.0, carried.1))
         .unwrap_or(home);
     let screen = &screens[landing];
-    if landing == home {
-        let off = |edge_passed: bool, toward: f64, beyond: bool| {
-            edge_passed || (toward >= STASH_SPEED && beyond)
-        };
-        let down = {
-            let travel = screen.travel(rect.h);
-            let y = rect.y + project(velocity.1);
-            if travel > 0.0 {
-                ((y - screen.area.y) / travel).clamp(0.0, 1.0)
-            } else {
-                0.0
-            }
-        };
-        if screen.stash_left
-            && off(
+    let stashed = |side| {
+        let (past, pushed, speed, beyond, inward) = match side {
+            Side::Left => (
                 centre.0 < screen.rect.x,
+                rect.x < screen.rect.x && hand.is_some_and(|at| at.0 < screen.rect.x + PUSH),
                 -velocity.0,
                 carried.0 < screen.rect.x,
-            )
-        {
-            return Some((
-                landing,
-                Rest::Stash {
-                    side: Side::Left,
-                    down,
-                },
-            ));
-        }
-        if screen.stash_right
-            && off(
+                rect.right() + CLEAR - screen.rect.x + project(velocity.0),
+            ),
+            Side::Right => (
                 centre.0 >= screen.rect.right(),
+                rect.right() > screen.rect.right()
+                    && hand.is_some_and(|at| at.0 >= screen.rect.right() - PUSH),
                 velocity.0,
                 carried.0 >= screen.rect.right(),
-            )
-        {
-            return Some((
-                landing,
-                Rest::Stash {
-                    side: Side::Right,
-                    down,
-                },
-            ));
-        }
+                screen.rect.right() + CLEAR - rect.x - project(velocity.0),
+            ),
+        };
+        let out = if from == Some(side) {
+            inward < PULL
+        } else {
+            pushed || beyond && (past || speed >= STASH_SPEED)
+        };
+        screen.stashes(side) && out
+    };
+    if landing == home
+        && let Some(side) = [Side::Left, Side::Right]
+            .into_iter()
+            .find(|side| stashed(*side))
+    {
+        let travel = screen.travel(rect.h);
+        let y = rect.y + project(velocity.1);
+        let down = if travel > 0.0 {
+            ((y - screen.area.y) / travel).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        return Some((landing, Rest::Stash { side, down }));
     }
     Some((landing, Rest::Corner(screen.nearest_corner(carried))))
 }
@@ -357,11 +519,6 @@ pub fn pinch(
     }
 }
 
-/// The size a new picture takes: its own where that fits the limits.
-pub fn fit(natural: (f64, f64), limits: Limits) -> (f64, f64) {
-    limits.size(limits.clamp(natural.0).round())
-}
-
 /// The speed of a hand from where it has been.
 #[derive(Clone, Debug, Default)]
 pub struct Tracker {
@@ -379,8 +536,15 @@ impl Tracker {
         self.samples.drain(..from);
     }
 
+    pub fn release(&self, now_ms: f64) -> Release {
+        Release {
+            velocity: self.velocity(now_ms),
+            hand: self.samples.last().map(|(_, x, y)| (*x, *y)),
+        }
+    }
+
     /// Pixels a second at `now_ms`; zero for a hand that came to rest.
-    pub fn velocity(&self, now_ms: f64) -> (f64, f64) {
+    fn velocity(&self, now_ms: f64) -> (f64, f64) {
         let (Some(first), Some(last)) = (self.samples.first(), self.samples.last()) else {
             return (0.0, 0.0);
         };
@@ -398,6 +562,13 @@ impl Tracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn thrown(velocity: (f64, f64)) -> Release {
+        Release {
+            velocity,
+            hand: None,
+        }
+    }
     use crate::motion::Spring;
 
     const FULL_HD: Rect = Rect::new(0.0, 0.0, 1920.0, 1080.0);
@@ -490,7 +661,14 @@ mod tests {
     #[test]
     fn a_release_at_rest_goes_to_the_nearest_corner() {
         let screens = one();
-        let at = |x, y| land(&screens, Rect::new(x, y, 480.0, 270.0), (0.0, 0.0));
+        let at = |x, y| {
+            land(
+                &screens,
+                Rect::new(x, y, 480.0, 270.0),
+                thrown((0.0, 0.0)),
+                None,
+            )
+        };
         assert_eq!(at(100.0, 100.0), Some((0, Rest::Corner(Corner::TopLeft))));
         assert_eq!(at(900.0, 100.0), Some((0, Rest::Corner(Corner::TopRight))));
         assert_eq!(
@@ -509,19 +687,19 @@ mod tests {
         let rest = screens[0].corner(Corner::BottomRight, SIZE);
         // 0.332 px of travel for each px/s: 3000 px/s carries 996 px.
         assert_eq!(
-            land(&screens, rest, (-3000.0, 0.0)),
+            land(&screens, rest, thrown((-3000.0, 0.0)), None),
             Some((0, Rest::Corner(Corner::BottomLeft)))
         );
         assert_eq!(
-            land(&screens, rest, (0.0, -2000.0)),
+            land(&screens, rest, thrown((0.0, -2000.0)), None),
             Some((0, Rest::Corner(Corner::TopRight)))
         );
         assert_eq!(
-            land(&screens, rest, (-3000.0, -2000.0)),
+            land(&screens, rest, thrown((-3000.0, -2000.0)), None),
             Some((0, Rest::Corner(Corner::TopLeft)))
         );
         assert_eq!(
-            land(&screens, rest, (-600.0, -300.0)),
+            land(&screens, rest, thrown((-600.0, -300.0)), None),
             Some((0, Rest::Corner(Corner::BottomRight))),
             "a nudge falls back"
         );
@@ -531,32 +709,29 @@ mod tests {
     fn a_hard_flick_at_an_outer_edge_stashes_and_a_slow_one_does_not() {
         let screens = one();
         let rest = screens[0].corner(Corner::BottomRight, SIZE);
-        let Some((0, Rest::Stash { side, down })) = land(&screens, rest, (1200.0, 0.0)) else {
+        let Some((0, Rest::Stash { side, down })) =
+            land(&screens, rest, thrown((1200.0, 0.0)), None)
+        else {
             panic!("not stashed");
         };
         assert_eq!(side, Side::Right);
         assert_eq!(down, 1.0);
         let stashed = screens[0].stash(side, down, SIZE);
-        assert_eq!(stashed.x, 1920.0 - TAB);
-        assert_eq!(stashed.y, rest.y);
-        assert_eq!(
-            screens[0].tab(side, down, SIZE),
-            Rect::new(1920.0 - TAB, rest.y, TAB, 270.0)
-        );
+        assert_eq!((stashed.x, stashed.y), (1920.0 + CLEAR, rest.y));
 
         assert_eq!(
-            land(&screens, rest, (800.0, 0.0)),
+            land(&screens, rest, thrown((800.0, 0.0)), None),
             Some((0, Rest::Corner(Corner::BottomRight))),
             "under the stash speed"
         );
         // Fast, but not far enough to pass the edge from the other side.
         let left = screens[0].corner(Corner::TopLeft, SIZE);
         assert_eq!(
-            land(&screens, left, (1500.0, 0.0)),
+            land(&screens, left, thrown((1500.0, 0.0)), None),
             Some((0, Rest::Corner(Corner::TopLeft)))
         );
         assert_eq!(
-            land(&screens, left, (-1000.0, 0.0)),
+            land(&screens, left, thrown((-1000.0, 0.0)), None),
             Some((
                 0,
                 Rest::Stash {
@@ -565,7 +740,7 @@ mod tests {
                 }
             ))
         );
-        assert_eq!(screens[0].stash(Side::Left, 0.0, SIZE).right(), TAB);
+        assert_eq!(screens[0].stash(Side::Left, 0.0, SIZE).right(), -CLEAR);
     }
 
     #[test]
@@ -573,7 +748,7 @@ mod tests {
         let screens = one();
         let dragged = Rect::new(1700.0, 400.0, 480.0, 270.0);
         assert!(matches!(
-            land(&screens, dragged, (0.0, 0.0)),
+            land(&screens, dragged, thrown((0.0, 0.0)), None),
             Some((
                 0,
                 Rest::Stash {
@@ -594,12 +769,17 @@ mod tests {
         let rest = screens[0].corner(Corner::BottomRight, SIZE);
         // Carried 498 px right: over the shared edge, onto the second output.
         assert_eq!(
-            land(&screens, rest, (1500.0, 0.0)),
+            land(&screens, rest, thrown((1500.0, 0.0)), None),
             Some((1, Rest::Corner(Corner::BottomLeft)))
         );
         // Dragged over and let go at rest.
         assert_eq!(
-            land(&screens, Rect::new(2500.0, 100.0, 480.0, 270.0), (0.0, 0.0)),
+            land(
+                &screens,
+                Rect::new(2500.0, 100.0, 480.0, 270.0),
+                thrown((0.0, 0.0)),
+                None
+            ),
             Some((1, Rest::Corner(Corner::TopLeft)))
         );
         // The second output's own corners, on its own work area.
@@ -613,10 +793,15 @@ mod tests {
     fn a_release_off_every_output_lands_on_the_nearest() {
         let screens = two();
         assert_eq!(
-            land(&screens, Rect::new(500.0, 1300.0, 480.0, 270.0), (0.0, 0.0)),
+            land(
+                &screens,
+                Rect::new(500.0, 1300.0, 480.0, 270.0),
+                thrown((0.0, 0.0)),
+                None
+            ),
             Some((0, Rest::Corner(Corner::BottomLeft)))
         );
-        assert_eq!(land(&[], Rect::default(), (0.0, 0.0)), None);
+        assert_eq!(land(&[], Rect::default(), thrown((0.0, 0.0)), None), None);
     }
 
     #[test]
@@ -629,10 +814,262 @@ mod tests {
         let tall = screen.limits(9.0 / 16.0);
         assert_eq!(tall.min, 200.0);
         assert!((tall.max - 604.8 * 9.0 / 16.0).abs() < 1e-9);
-        assert_eq!(fit((2000.0, 1125.0), wide), (1075.0, 1075.0 * 9.0 / 16.0));
-        assert_eq!(fit((100.0, 56.0), wide), (200.0, 112.5));
-        assert_eq!(fit((480.0, 270.0), wide), (480.0, 270.0));
+        assert_eq!(wide.whole(2000.0), (1075.0, 605.0));
+        assert_eq!(wide.whole(100.0), (200.0, 113.0));
+        assert_eq!(wide.whole(480.0), (480.0, 270.0));
+        assert_eq!(wide.within((537.0, 336.0)), (537.0, 302.0));
+        assert_eq!(wide.within((900.0, 270.0)), (480.0, 270.0));
         assert_eq!(screen.limits(f64::NAN).aspect, 16.0 / 9.0);
+    }
+
+    #[test]
+    fn a_resize_keeps_the_ratio_by_any_edge_and_holds_the_rest_of_it() {
+        let screen = one()[0];
+        let limits = screen.limits(16.0 / 9.0);
+        let start = screen.corner(Corner::BottomRight, SIZE);
+        let pulled = |edges, dx: f64, dy: f64, dw: f64, dh: f64| {
+            let to = Rect::new(start.x + dx, start.y + dy, start.w + dw, start.h + dh);
+            resize(start, to, edges, limits, screen.area)
+        };
+        let none = Edges::default();
+        let left = Edges { left: true, ..none };
+        let grown = pulled(left, -160.0, 0.0, 160.0, 0.0);
+        assert_eq!((grown.w, grown.h), (640.0, 360.0));
+        assert_eq!(
+            (grown.right(), grown.bottom()),
+            (start.right(), start.bottom())
+        );
+        let top = Edges { top: true, ..none };
+        let grown = pulled(top, 0.0, -90.0, 0.0, 90.0);
+        assert_eq!((grown.w, grown.h), (640.0, 360.0));
+        assert_eq!(
+            (grown.right(), grown.bottom()),
+            (start.right(), start.bottom())
+        );
+        let corner = Edges {
+            top: true,
+            left: true,
+            ..none
+        };
+        let grown = pulled(corner, -160.0, -90.0, 160.0, 90.0);
+        assert_eq!((grown.w, grown.h), (640.0, 360.0), "along the diagonal");
+        let sideways = pulled(corner, -160.0, 0.0, 160.0, 0.0);
+        assert!(sideways.w > 480.0 && sideways.w < 640.0, "the nearest size");
+        let away = Edges {
+            right: true,
+            bottom: true,
+            ..none
+        };
+        let grown = pulled(away, 0.0, 0.0, 160.0, 90.0);
+        assert_eq!(
+            (grown.x, grown.y),
+            (start.x, start.y),
+            "the corner opposite"
+        );
+        let tiny = pulled(left, 900.0, 0.0, -900.0, 0.0);
+        assert_eq!(
+            (tiny.w, tiny.h),
+            limits.whole(limits.min),
+            "the limits hold"
+        );
+        assert_eq!(tiny.right(), start.right());
+        // In the top left corner it grows out of that one.
+        let start = screen.corner(Corner::TopLeft, SIZE);
+        let to = Rect::new(start.x, start.y, 640.0, 270.0);
+        let grown = resize(
+            start,
+            to,
+            Edges {
+                right: true,
+                ..none
+            },
+            limits,
+            screen.area,
+        );
+        assert_eq!((grown.x, grown.y), (start.x, start.y));
+    }
+
+    #[test]
+    fn a_thousand_resizes_do_not_drift() {
+        let screen = one()[0];
+        for aspect in [16.0 / 9.0, 4.0 / 3.0, 9.0 / 16.0, 2.39, 1.0] {
+            let limits = screen.limits(aspect);
+            let mut rect = screen.corner(Corner::BottomRight, limits.whole(400.0));
+            let (first, anchor) = (rect, (rect.right(), rect.bottom()));
+            for step in 0..1000 {
+                let by = f64::from(step % 7 - 3) * 13.3;
+                let to = Rect::new(rect.x - by, rect.y, rect.w + by, rect.h);
+                let edges = Edges {
+                    left: true,
+                    ..Edges::default()
+                };
+                rect = resize(rect, to, edges, limits, screen.area);
+                assert!(
+                    (rect.h - rect.w / aspect).abs() <= 0.5,
+                    "{aspect}: {rect:?}"
+                );
+                assert!(shaped((rect.w, rect.h), aspect));
+                assert_eq!((rect.right(), rect.bottom()), anchor);
+            }
+            let to = Rect::new(rect.right() - first.w, rect.y, first.w, rect.h);
+            let edges = Edges {
+                left: true,
+                ..Edges::default()
+            };
+            assert_eq!(
+                resize(rect, to, edges, limits, screen.area),
+                first,
+                "{aspect}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_window_is_of_a_shape_within_its_pixels() {
+        assert!(shaped((201.0, 113.0), 16.0 / 9.0));
+        assert!(shaped((480.0, 270.0), 16.0 / 9.0));
+        assert!(!shaped((480.0, 360.0), 16.0 / 9.0));
+        assert!(!shaped((270.0, 480.0), 16.0 / 9.0));
+        assert!(shaped((270.0, 480.0), 9.0 / 16.0));
+    }
+
+    #[test]
+    fn a_new_shape_holds_to_the_edges_the_old_one_was_nearest_to() {
+        let area = one()[0].area;
+        let held = |x, y| reshape(Rect::new(x, y, 480.0, 300.0), (480.0, 270.0), area);
+        assert_eq!(held(1424.0, 764.0), Rect::new(1424.0, 794.0, 480.0, 270.0));
+        assert_eq!(held(16.0, 56.0), Rect::new(16.0, 56.0, 480.0, 270.0));
+        assert_eq!(held(720.0, 410.0), Rect::new(720.0, 425.0, 480.0, 270.0));
+    }
+
+    #[test]
+    fn the_tab_comes_in_as_the_last_of_the_picture_goes() {
+        let screen = one()[0];
+        for side in [Side::Left, Side::Right] {
+            let rest = screen.stash(side, 1.0, SIZE);
+            assert!(!rest.intersects(&screen.rect));
+            let tab = screen.tab(rest).unwrap();
+            assert_eq!((tab.side, tab.attached, tab.shown), (side, true, 1.0));
+            let x = if side == Side::Left {
+                0.0
+            } else {
+                1920.0 - TAB.0
+            };
+            assert_eq!((tab.rect.x, tab.rect.w, tab.rect.h), (x, TAB.0, TAB.1));
+            assert_eq!(tab.rect.center().1, rest.center().1);
+            let out = |by: f64| {
+                let by = if side == Side::Left { by } else { -by };
+                screen.tab(rest.translate(by, 0.0))
+            };
+            // Monotone on the way out, and gone with the picture in view.
+            let shown: Vec<f64> = (0..8)
+                .map(|step| out(f64::from(step) * 10.0).map_or(0.0, |tab| tab.shown))
+                .collect();
+            assert!(shown.windows(2).all(|pair| pair[1] < pair[0]), "{shown:?}");
+            assert_eq!(out(CLEAR + REVEAL), None);
+            assert_eq!(out(-20.0).unwrap().shown, 1.0, "past its rest");
+        }
+        for corner in [Corner::TopLeft, Corner::BottomRight] {
+            assert_eq!(screen.tab(screen.corner(corner, SIZE)), None);
+        }
+    }
+
+    #[test]
+    fn the_tab_stands_clear_of_a_bar_and_off_an_edge_shared_with_an_output() {
+        // A 154 px sidebar down the left.
+        let barred = screens(&[(FULL_HD, Rect::new(154.0, 0.0, 1766.0, 1080.0))], 16.0)[0];
+        let tab = barred.tab(barred.stash(Side::Left, 0.5, SIZE)).unwrap();
+        assert!(!tab.attached);
+        assert_eq!(tab.rect.x, 170.0);
+        let tab = barred.tab(barred.stash(Side::Right, 0.5, SIZE)).unwrap();
+        assert!(tab.attached);
+        assert_eq!(tab.rect.right(), 1920.0);
+
+        let two = two();
+        assert_eq!(two[0].tab(two[0].stash(Side::Right, 0.5, SIZE)), None);
+        assert_eq!(two[1].tab(two[1].stash(Side::Left, 0.5, SIZE)), None);
+        let outer = two[1].tab(two[1].stash(Side::Right, 0.5, SIZE)).unwrap();
+        assert_eq!(outer.rect.right(), 4480.0);
+    }
+
+    /// The pointer stops at the edge: a picture it holds by its outer half
+    /// never has its middle past it.
+    #[test]
+    fn a_picture_pushed_against_an_outer_edge_stashes() {
+        let screens = one();
+        let (right, held) = (
+            screens[0].rect.right(),
+            Rect::new(1500.0, 400.0, 480.0, 270.0),
+        );
+        let let_go = |x, rect| {
+            let release = Release {
+                velocity: (0.0, 0.0),
+                hand: Some((x, 500.0)),
+            };
+            match land(&screens, rect, release, None) {
+                Some((0, Rest::Stash { side, .. })) => Some(side),
+                _ => None,
+            }
+        };
+        assert_eq!(let_go(right - 1.0, held), Some(Side::Right));
+        assert_eq!(let_go(right - 20.0, held), None, "short of the edge");
+        let inside = held.translate(-200.0, 0.0);
+        assert_eq!(
+            let_go(right - 1.0, inside),
+            None,
+            "none of it past the edge"
+        );
+        let left = Rect::new(-40.0, 400.0, 480.0, 270.0);
+        assert_eq!(let_go(0.0, left), Some(Side::Left));
+        assert_eq!(let_go(5.0, left), None);
+    }
+
+    #[test]
+    fn a_pull_on_the_tab_brings_the_picture_back_and_a_nudge_does_not() {
+        let screens = one();
+        let rest = screens[0].stash(Side::Right, 1.0, SIZE);
+        let from = Some(Side::Right);
+        let pulled = |dx, velocity| land(&screens, rest.translate(dx, 0.0), thrown(velocity), from);
+        let stashed = |landed| {
+            matches!(
+                landed,
+                Some((
+                    0,
+                    Rest::Stash {
+                        side: Side::Right,
+                        ..
+                    }
+                ))
+            )
+        };
+        let corner = Some((0, Rest::Corner(Corner::BottomRight)));
+        assert!(stashed(pulled(-20.0, (0.0, 0.0))));
+        assert_eq!(pulled(-60.0, (0.0, 0.0)), corner);
+        assert_eq!(pulled(-15.0, (-400.0, 0.0)), corner, "a flick");
+        assert!(
+            stashed(pulled(-60.0, (300.0, 0.0))),
+            "let go on the way back"
+        );
+        // Along the edge it stays behind it, further up.
+        let Some((0, Rest::Stash { down, .. })) = land(
+            &screens,
+            rest.translate(0.0, -300.0),
+            thrown((0.0, 0.0)),
+            from,
+        ) else {
+            panic!("not stashed");
+        };
+        assert!(down < 0.7 && down > 0.5, "{down}");
+    }
+
+    #[test]
+    fn a_picture_flicked_back_in_from_past_an_edge_is_not_stashed() {
+        let screens = one();
+        let dragged = Rect::new(1700.0, 400.0, 480.0, 270.0);
+        assert_eq!(
+            land(&screens, dragged, thrown((-600.0, 0.0)), None),
+            Some((0, Rest::Corner(Corner::TopRight)))
+        );
     }
 
     #[test]

@@ -410,15 +410,22 @@ impl Engine {
     /// width off it at a fractional scale is not the window's rect.
     fn grabbed(&mut self, id: &str, starting: bool, ending: bool) -> Option<Box2> {
         let record = self.model.window(id)?;
-        if !record.floating || record.pip || self.model.big_of(id).is_some() {
+        if !record.floating || self.model.big_of(id).is_some() {
             return None;
         }
         let rest = record.float_rect;
         let output = self.model.output_of(id)?;
         let origin = self.model.output(&output)?.geo.rect;
+        let mut at = rest.translate(origin.x, origin.y);
+        if record.pip
+            && let Some(visual) = self.scene.visual(id)
+        {
+            // Caught on its way, it is held where it is drawn.
+            (at.x, at.y) = (visual.rect.x, visual.rect.y);
+        }
         let win = self.windows.get_mut(id)?;
         if starting || win.grabbed.is_none() {
-            win.grabbed = Some(rest.translate(origin.x, origin.y));
+            win.grabbed = Some(at);
         }
         if ending {
             win.grabbed.take()
@@ -430,11 +437,11 @@ impl Engine {
     fn window_resize(&mut self, window: Window, event: &WindowResizeEventSnapshot) {
         let id = window.id();
         // A press on its edge is a resize, not a drag of its body.
-        self.pip_released();
+        self.pip_unpressed();
         let Some(record) = self.model.window(&id) else {
             return;
         };
-        let floating = record.floating;
+        let (floating, pip) = (record.floating, record.pip);
         let ending = matches!(
             event.phase,
             WindowResizePhaseSnapshot::End | WindowResizePhaseSnapshot::Cancel
@@ -450,6 +457,9 @@ impl Engine {
         let mut rect = box_of(&event.current_rect);
         let starting = event.phase == WindowResizePhaseSnapshot::Start;
         if let Some(start) = self.grabbed(&id, starting, ending) {
+            if pip {
+                return self.pip_resize(&id, start, event);
+            }
             let (from, to) = (&event.start_rect, &event.current_rect);
             rect = Box2::new(
                 start.x + to.x - from.x,
@@ -594,7 +604,7 @@ impl Engine {
 }
 
 /// The size of the client's last buffer.
-fn drawn_size(window: Window) -> (f64, f64) {
+pub fn drawn_size(window: Window) -> (f64, f64) {
     let drawn = window.position().get_untracked();
     (drawn.width, drawn.height)
 }

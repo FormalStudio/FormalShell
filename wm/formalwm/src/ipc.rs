@@ -140,6 +140,7 @@ pub fn serve() -> Option<IpcServer> {
         |engine, request: proto::WindowPlace| {
             let id = engine.resolve(&request.id)?;
             let rect = Box2::new(request.x, request.y, request.width, request.height);
+            let rect = engine.pip_put(&id, rect);
             Ok(engine.model.place(&id, rect))
         },
     );

@@ -15,7 +15,10 @@ use shojiwm_rs::{
     },
 };
 
-use crate::engine::{Engine, Signals, Win, enter};
+use crate::{
+    engine::{Engine, Signals, Win, enter},
+    pip::TabAnchor,
+};
 
 pub static RECT: WindowStateKey<Rect> =
     WindowStateKey::new("rect", |_| Rect::new(0.0, 0.0, 960.0, 600.0));
@@ -46,6 +49,12 @@ pub static TILED: WindowStateKey<bool> = WindowStateKey::new("tiled", |_| false)
 /// fullscreen does to the layers.
 pub static PIP: WindowStateKey<bool> = WindowStateKey::new("pip", |_| false);
 
+/// The side of its output a picture in picture has its tab on, the tab's
+/// place from the frame, and how far it has come in.
+pub static TAB: WindowStateKey<Option<TabAnchor>> = WindowStateKey::new("tab", |_| None);
+pub static TAB_OFFSET: WindowStateKey<f64> = WindowStateKey::new("tab-offset", |_| 0.0);
+pub static TAB_SHOWN: WindowStateKey<f64> = WindowStateKey::new("tab-shown", |_| 0.0);
+
 /// The desk behind this window is blurred.
 pub static BLUR: WindowStateKey<bool> = WindowStateKey::new("blur", |_| false);
 /// Drawn inside the stroke, cast and rounding; a rule's `frame: false`
@@ -74,7 +83,7 @@ const HOLD_MS: f64 = 300.0;
 /// drawn it yet.
 const WAIT_MS: f64 = 2000.0;
 
-fn blend(from: Color, to: Color, t: f64) -> Color {
+pub fn blend(from: Color, to: Color, t: f64) -> Color {
     let channel = |from: u8, to: u8| {
         (from as f64 + (to as f64 - from as f64) * t.clamp(0.0, 1.0)).round() as u8
     };
@@ -119,8 +128,15 @@ pub fn setup(signals: Signals) {
         if full {
             return managed.allow_tearing(true).child(ClientWindow::new());
         }
+        let tab = move || crate::pip::tab(window, look);
+        let pip = window.state(&PIP).get();
         if !window.state(&FRAMED).get() {
-            return managed.child(ClientWindow::new());
+            let client = ClientWindow::new();
+            if !pip {
+                return managed.child(client);
+            }
+            let fill = Style::new().flex_grow(1.0);
+            return managed.child(Flex::column().style(fill).child(client).child_dyn(tab));
         }
 
         // Hyprland's `border` leaf: the stroke's colours cross over, they do
@@ -174,12 +190,11 @@ pub fn setup(signals: Signals) {
                 .child(client),
             None => client,
         };
-        managed.child(
-            WindowBorder::new()
-                .style(style)
-                .resize_hit_area(8, 14)
-                .child(client),
-        )
+        let frame = WindowBorder::new()
+            .style(style)
+            .resize_hit_area(8, 14)
+            .child(client);
+        managed.child(if pip { frame.child_dyn(tab) } else { frame })
     });
 
     COMPOSITOR.event.on_open(|window| {
@@ -316,7 +331,10 @@ impl Engine {
                 .pip
                 .unwrap_or(self.pictured(window) && effect.float == Some(true));
         let floating = floating || pip;
-        window.state(&FORCE).set(!floating || sized);
+        // A picture is asked for its own shape first; the rule's size is the
+        // box that is fitted into.
+        let sized = !floating || sized && !pip;
+        window.state(&FORCE).set(sized);
         window.state(&BLUR).set(self.blurs(&effect));
         window.state(&FRAMED).set(effect.frame != Some(false));
         window
@@ -346,7 +364,7 @@ impl Engine {
         if let Some(win) = self.windows.get_mut(&id) {
             win.effect = effect;
             win.placed = true;
-            win.sized = !floating || sized;
+            win.sized = sized;
         }
         if !floating && !drawn {
             self.scene.wait(&id);
@@ -560,15 +578,14 @@ impl Engine {
             && natural.height >= 1.0
         {
             let (w, h) = (natural.width.min(output.w), natural.height.min(output.h));
+            let pip = self.model.window(&id).is_some_and(|window| window.pip);
+            if pip {
+                self.pip_shaped(&id, (natural.width, natural.height));
+            }
             let ruled = rules::float_rect(&effect, (output.w, output.h), Some((w, h)))
-                .map(|local| local.translate(output.x, output.y));
-            let picture = || {
-                self.model
-                    .window(&id)
-                    .is_some_and(|window| window.pip)
-                    .then(|| self.pip_open(&id, (w, h)))
-                    .flatten()
-            };
+                .map(|local| local.translate(output.x, output.y))
+                .map(|rect| if pip { self.pip_ruled(&id, rect) } else { rect });
+            let picture = || pip.then(|| self.pip_open(&id, (w, h))).flatten();
             let rect = ruled.or_else(picture).unwrap_or_else(|| {
                 self.centred(window, output, (w, h))
                     .translate(output.x, output.y)
@@ -584,8 +601,8 @@ impl Engine {
     /// A settled float's client drew itself at a size it was not told, as a
     /// mirror of a phone turned on its side does: Wayland leaves a float's
     /// size to it, so the float takes it about the same middle, kept on its
-    /// output. A size rule, a picture's corner or a shell's overlay keeps
-    /// its own size, and a resize in hand is not fought.
+    /// output. A size rule or a shell's overlay keeps its own size, a picture
+    /// its rest, and a resize in hand is not fought.
     pub(crate) fn redrawn(&mut self, window: Window, size: (f64, f64)) {
         let id = window.id();
         let Some(win) = self.windows.get_mut(&id) else {
@@ -594,7 +611,6 @@ impl Engine {
         if !win.sized
             || win.held.is_some()
             || win.resizing
-            || win.effect.size.is_some()
             || win.effect.overlay.is_some()
             || size.0 < 1.0
             || size.1 < 1.0
@@ -602,16 +618,20 @@ impl Engine {
         {
             return;
         }
+        let ruled = win.effect.size.is_some();
         let Some(record) = self.model.window(&id) else {
             return;
         };
-        if !record.floating || record.pip || self.model.big_of(&id).is_some() {
+        if !record.floating || self.model.big_of(&id).is_some() || ruled && !record.pip {
             return;
         }
         if self.drag.as_ref().is_some_and(|drag| drag.id == id)
             || self.hold.window_drag.as_deref() == Some(id.as_str())
         {
             return;
+        }
+        if record.pip {
+            return self.pip_redrawn(&id, size);
         }
         let Some(output) = self
             .model

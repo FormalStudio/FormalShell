@@ -702,7 +702,9 @@ impl Scene {
             rect,
             size: (composed.w, composed.h),
             opacity,
-            visible: opacity > 0.0 && rect.intersects(&actor.output_rect),
+            // A picture stashed off its output still has its tab on it.
+            visible: opacity > 0.0
+                && (actor.place.layer == Layer::Pip || rect.intersects(&actor.output_rect)),
             layer: actor.place.layer,
             order: actor.place.order,
             lane: match actor.place.layer {

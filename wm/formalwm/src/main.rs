@@ -92,6 +92,7 @@ fn setup() {
 }
 
 fn main() -> std::process::ExitCode {
+    pip::add_fonts();
     ConfigBuilder::new(setup)
         .name("formalwm")
         .asset_root(layers::install_assets())

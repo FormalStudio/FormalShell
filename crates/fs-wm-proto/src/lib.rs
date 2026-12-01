@@ -642,6 +642,8 @@ pub struct Edge {
     pub highlight_color: String,
     /// The lit line's alpha at the bottom as a share of its top's.
     pub highlight_fade: f64,
+    /// What a card is filled with, for what the engine draws as one.
+    pub fill: String,
 }
 
 impl Edge {
@@ -661,6 +663,7 @@ impl Default for Edge {
             highlight: 1.0,
             highlight_color: "#ffffff1f".into(),
             highlight_fade: 0.0,
+            fill: "background".into(),
         }
     }
 }

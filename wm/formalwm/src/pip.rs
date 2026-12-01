@@ -1,32 +1,48 @@
 //! Picture in picture under a hand: the pointer drags one and lets it fly to
 //! a corner or behind an edge, two fingers on the touchpad or the screen
 //! resize it about the point they hold, and a finger on the screen moves it
-//! once it has left the slop of a tap. Where one rests, and the maths of all
-//! of it, is `formalwm_core::pip`.
+//! once it has left the slop of a tap. A press or a tap on the tab of one
+//! behind an edge brings it back. Where one rests, and the maths of all of
+//! it, is `formalwm_core::pip`.
 
 use std::collections::BTreeMap;
 
 use formalwm_core::{
     geom::Rect as Box2,
     model::Layer,
-    pip::{self, Corner, Limits, Rest, Screen, Side, Tracker},
+    pip::{self, Corner, Edges, Limits, Release, Rest, Screen, Side, Tab, Tracker},
     rules,
 };
 use shojiwm_rs::{
     prelude::*,
     ssd::{
         GesturePinchEventSnapshot, GestureSwipePhaseSnapshot, TouchEventSnapshot,
-        TouchPhaseSnapshot, WindowMovePhaseSnapshot,
+        TouchPhaseSnapshot, WindowMovePhaseSnapshot, WindowResizeEventSnapshot,
+        WindowResizePhaseSnapshot,
     },
 };
 
-use crate::engine::{Engine, enter};
+use crate::{
+    drag::drawn_size,
+    engine::{Engine, Look, enter},
+    windows,
+};
+
+/// The two glyphs of Lucide's font (1.34.0, as `dev/tarball.sh` pins it) the
+/// tab is drawn with: `pyftsubset lucide.ttf --unicodes=E06E,E06F`.
+const LUCIDE: &[u8] = include_bytes!("../assets/fonts/lucide-chevrons.ttf");
+const CHEVRON_LEFT: &str = "\u{E06E}";
+const CHEVRON_RIGHT: &str = "\u{E06F}";
+const CHEVRON: f64 = 20.0;
 
 #[derive(Default)]
 pub struct Pip {
     /// Where each picture the engine placed rests. One a rule placed has no
     /// entry until a hand moves it.
     rests: BTreeMap<String, Rest>,
+    /// Each picture's width over its height, as its client drew it. Kept
+    /// apart from its rect, whose whole pixels are only close to it.
+    aspects: BTreeMap<String, f64>,
     /// The corner the last picture was left in and the width it was pinched
     /// to: the next one opens like it.
     corner: Option<Corner>,
@@ -91,6 +107,11 @@ impl Pip {
     }
 }
 
+/// Before the compositor runs, which is when it reads its fonts.
+pub fn add_fonts() {
+    shojiwm_rs::fonts::add(LUCIDE);
+}
+
 pub fn setup() {
     COMPOSITOR.event.on_gesture_pinch_async(|event| {
         let event = event.clone();
@@ -110,8 +131,79 @@ fn apart(a: (f64, f64), b: (f64, f64)) -> f64 {
     (a.0 - b.0).hypot(a.1 - b.1)
 }
 
-fn whole(size: (f64, f64)) -> (f64, f64) {
-    (size.0.round(), size.1.round())
+/// Where the compositor keeps a picture's tab in its frame's composition.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TabAnchor {
+    pub side: Side,
+    /// How far the tab's box goes on past the output's edge, to keep its
+    /// outer corners out of sight.
+    pub overhang: f64,
+}
+
+/// The tab of a stashed picture: a popup of its frame, so it goes where the
+/// picture goes, is above every window and takes input in its own box alone.
+pub fn tab(window: Window, look: Look) -> Option<Element> {
+    let TabAnchor { side, overhang } = window.state(&windows::TAB).get()?;
+    let hover = signal(false);
+    let wash = Animation::new(0.0);
+    let (ms, [x1, y1, x2, y2]) = look.tab.fade;
+    effect(move || {
+        let to = if hover.get() { 1.0 } else { 0.0 };
+        if ms < 1.0 {
+            wash.set(to);
+        } else if wash.get_untracked() != to {
+            wash.start(AnimationOptions::to(to, ms).easing(cubic_bezier(x1, y1, x2, y2)));
+        }
+    });
+    let shown = window.state(&windows::TAB_SHOWN);
+    let (placement, glyph) = match side {
+        Side::Left => (PopupPlacement::Right, CHEVRON_RIGHT),
+        Side::Right => (PopupPlacement::Left, CHEVRON_LEFT),
+    };
+    // The card's two lines, as a window's frame has them.
+    let (lit, line, fade) = look.lit.unwrap_or((0.0, look.tab.line, 1.0));
+    let inner = Style::new()
+        .border(lit, line)
+        .border_fade(fade)
+        .border_radius((look.rounding - 1.0).max(0.0))
+        .flex_grow(1.0)
+        .align_items(AlignItems::Center);
+    let inner = match side {
+        Side::Left => inner.padding_left(overhang),
+        Side::Right => inner.padding_right(overhang),
+    };
+    let chevron = Label::new(glyph).style(
+        Style::new()
+            .font_family(vec!["lucide".to_owned()])
+            .font_size(CHEVRON)
+            .line_height(CHEVRON)
+            .flex_grow(1.0)
+            .text_align("center")
+            .color(look.tab.ink),
+    );
+    let card = Style::new()
+        .size(pip::TAB.0 + overhang, pip::TAB.1)
+        .background(derive(move || {
+            windows::blend(look.tab.fill, look.tab.hover, wash.get())
+        }))
+        .border(1.0, look.tab.line)
+        .border_radius(look.rounding)
+        .opacity(derive(move || shown.get() as f32));
+    Some(
+        Popup::new()
+            .placement(placement)
+            .align(PopupAlign::Center)
+            .collision(PopupCollision::None)
+            .layer(PopupLayer::Top)
+            .mode(PopupMode::Manual)
+            .offset(window.state(&windows::TAB_OFFSET))
+            .child(
+                Flex::column()
+                    .style(card)
+                    .on_hover_change(move |on| hover.set(on))
+                    .child(Flex::row().style(inner).child(chevron)),
+            ),
+    )
 }
 
 /// What a rule says against a window being a picture: it unpins it, puts
@@ -156,6 +248,38 @@ impl Engine {
             .find(|screen| screen.rect == rect)
     }
 
+    /// The ratio a picture is held to: its X11 hint, else what it drew.
+    fn pip_aspect(&self, id: &str) -> f64 {
+        let hint = self
+            .windows
+            .get(id)
+            .and_then(|win| win.handle.x11().get_untracked()?.aspect);
+        hint.or_else(|| self.pip.aspects.get(id).copied())
+            .unwrap_or(16.0 / 9.0)
+    }
+
+    /// The sizes a picture takes on `screen`: the screen's, and never less
+    /// than its client can draw.
+    fn pip_limits(&self, id: &str, screen: &Screen) -> Limits {
+        let limits = screen.limits(self.pip_aspect(id));
+        let least = self
+            .windows
+            .get(id)
+            .and_then(|win| win.handle.size_constraints().get_untracked().min)
+            .map_or(0.0, |min| {
+                f64::from(min.width).max(f64::from(min.height) * limits.aspect)
+            });
+        Limits {
+            min: limits.min.max(least).min(limits.max),
+            ..limits
+        }
+    }
+
+    /// The tab of a picture drawn at `rect`.
+    pub fn pip_tab(&self, id: &str, rect: Box2) -> Option<Tab> {
+        self.pip_screen(id)?.tab(rect)
+    }
+
     /// A picture's rect in the model, global.
     fn pip_box(&self, id: &str) -> Option<Box2> {
         let window = self.model.window(id).filter(|window| window.pip)?;
@@ -179,7 +303,13 @@ impl Engine {
             .frame()
             .iter()
             .find(|visual| {
-                visual.id == hit && visual.layer == Layer::Pip && visual.rect.contains(at.0, at.1)
+                let on = |rect: Box2| rect.contains(at.0, at.1);
+                visual.id == hit
+                    && visual.layer == Layer::Pip
+                    && (on(visual.rect)
+                        || self
+                            .pip_tab(hit, visual.rect)
+                            .is_some_and(|tab| on(tab.rect)))
             })
             .map(|visual| visual.id.clone())
     }
@@ -219,8 +349,7 @@ impl Engine {
             return;
         };
         self.pip_home(id, screen.rect.center());
-        let limits = screen.limits(rect.w / rect.h.max(1.0));
-        let size = whole(limits.size(limits.clamp(rect.w)));
+        let size = self.pip_limits(id, screen).whole(rect.w);
         self.model.place(id, screen.rest(rest, size));
         match rest {
             // Out of the way: the keyboard goes back to what is in view.
@@ -234,16 +363,124 @@ impl Engine {
         self.commit();
     }
 
-    /// A hand let the picture go at `velocity`, pixels a second.
-    fn pip_settle(&mut self, id: &str, velocity: (f64, f64)) {
+    /// A hand let the picture go.
+    fn pip_settle(&mut self, id: &str, release: Release) {
         let Some(from) = self.pip_drawn(id) else {
             return;
         };
         let screens = self.pip_screens();
-        match pip::land(&screens, from, velocity) {
-            Some((index, rest)) => self.pip_rest(id, &screens[index], rest, velocity),
+        let side = match self.pip.rests.get(id) {
+            Some(Rest::Stash { side, .. }) => Some(*side),
+            _ => None,
+        };
+        match pip::land(&screens, from, release, side) {
+            Some((index, rest)) => self.pip_rest(id, &screens[index], rest, release.velocity),
             None => self.commit(),
         }
+        self.pip_look(id);
+    }
+
+    /// What a picture drew while a hand had it was not looked at.
+    fn pip_look(&mut self, id: &str) {
+        if let Some(window) = self.windows.get(id).map(|win| win.handle) {
+            self.redrawn(window, drawn_size(window));
+        }
+    }
+
+    fn pip_held(&self, id: &str) -> bool {
+        self.pip.pinch.as_ref().is_some_and(|pinch| pinch.id == id)
+            || matches!(&self.pip.touch, Touch::Drag { id: held, .. } if held == id)
+    }
+
+    /// The box a rule gave a picture, filled as far as its own ratio lets it.
+    pub fn pip_ruled(&self, id: &str, rect: Box2) -> Box2 {
+        let free = Limits {
+            min: 1.0,
+            max: f64::INFINITY,
+            aspect: self.pip_aspect(id),
+        };
+        let output = self.pip_screen(id).map_or(rect, |screen| screen.rect);
+        pip::reshape(rect, free.within((rect.w, rect.h)), output)
+    }
+
+    /// A picture put somewhere over the socket has no rest until a hand
+    /// next lets it go.
+    pub fn pip_put(&mut self, id: &str, rect: Box2) -> Box2 {
+        if self.pip_box(id).is_none() {
+            return rect;
+        }
+        self.pip.rests.remove(id);
+        self.pip_ruled(id, rect)
+    }
+
+    /// What a picture's client draws when it is free to pick, which is its
+    /// video's own shape.
+    pub fn pip_shaped(&mut self, id: &str, size: (f64, f64)) {
+        self.pip
+            .aspects
+            .insert(id.to_owned(), size.0 / size.1.max(1.0));
+    }
+
+    /// A picture's client drew itself at a size of its own: a video of
+    /// another shape, or the least it can. It keeps its rest.
+    pub fn pip_redrawn(&mut self, id: &str, size: (f64, f64)) {
+        if self.pip_held(id) {
+            return;
+        }
+        if !pip::shaped(size, self.pip_aspect(id)) {
+            self.pip_shaped(id, size);
+        }
+        let (Some(rect), Some(screen)) = (self.pip_box(id), self.pip_screen(id)) else {
+            return;
+        };
+        let size = self.pip_limits(id, &screen).whole(size.0);
+        let rect = match self.pip.rests.get(id) {
+            Some(rest) => screen.rest(*rest, size),
+            None => pip::reshape(rect, size, screen.rect),
+        };
+        if self.model.place(id, rect) {
+            self.scene.sync(&self.model);
+            self.scene.land(id);
+            self.commit();
+        }
+    }
+
+    /// The pointer has an edge or a corner of a picture. `start` is its rect
+    /// when it was taken.
+    pub fn pip_resize(&mut self, id: &str, start: Box2, event: &WindowResizeEventSnapshot) {
+        let Some(screen) = self.pip_screen(id) else {
+            return;
+        };
+        let (from, to) = (&event.start_rect, &event.current_rect);
+        let pulled = Box2::new(
+            start.x + to.x - from.x,
+            start.y + to.y - from.y,
+            (start.w + to.width - from.width).max(1.0),
+            (start.h + to.height - from.height).max(1.0),
+        );
+        let edges = Edges {
+            left: event.edges.left,
+            right: event.edges.right,
+            top: event.edges.top,
+            bottom: event.edges.bottom,
+        };
+        let limits = self.pip_limits(id, &screen);
+        let rect = pip::resize(start, pulled, edges, limits, screen.area);
+        self.model.place(id, rect);
+        self.scene.sync(&self.model);
+        self.scene.land(id);
+        if !matches!(
+            event.phase,
+            WindowResizePhaseSnapshot::End | WindowResizePhaseSnapshot::Cancel
+        ) {
+            return self.present();
+        }
+        self.pip.width = Some(rect.w);
+        match self.pip.rests.get(id).copied() {
+            Some(rest) => self.pip_rest(id, &screen, rest, (0.0, 0.0)),
+            None => self.commit(),
+        }
+        self.pip_look(id);
     }
 
     /// The pointer has a picture: the compositor's move, started by its
@@ -265,28 +502,31 @@ impl Engine {
             WindowMovePhaseSnapshot::Update => self.pip_follow(id, rect, pointer, now),
             WindowMovePhaseSnapshot::End => {
                 self.pip_follow(id, rect, pointer, now);
-                self.pip_settle(id, self.pip.tracker.velocity(now));
+                self.pip_settle(id, self.pip.tracker.release(now));
             }
-            WindowMovePhaseSnapshot::Cancel => self.pip_settle(id, (0.0, 0.0)),
+            WindowMovePhaseSnapshot::Cancel => self.pip_settle(id, Release::default()),
         }
     }
 
-    /// The left button went down. On what a stashed picture leaves on
-    /// screen it brings the picture back; on a picture it may become a drag.
+    /// The left button went down: on a picture or its tab it may become a
+    /// drag.
     pub fn pip_pressed(&mut self, at: (f64, f64), hit: Option<&str>) {
-        self.pip.press = None;
-        let Some(id) = self.pip_at(at, hit) else {
-            return;
-        };
-        if self.pip_stashed(&id) {
+        self.pip.press = self
+            .pip_at(at, hit)
+            .filter(|_| !self.overview.open)
+            .map(|id| (id, at));
+    }
+
+    /// The button came up where it went down: on a tab that brings the
+    /// picture back.
+    pub fn pip_released(&mut self) {
+        if let Some((id, _)) = self.pip.press.take() {
             self.pip_unstash(&id);
-        } else if !self.overview.open {
-            self.pip.press = Some((id, at));
         }
     }
 
-    /// The button came up, or the press turned into something else.
-    pub fn pip_released(&mut self) {
+    /// The press turned into something else.
+    pub fn pip_unpressed(&mut self) {
         self.pip.press = None;
     }
 
@@ -314,9 +554,13 @@ impl Engine {
     /// rest, which is when a player turns out to be a picture in picture.
     pub fn pip_noticed(&mut self, window: Window) {
         let id = window.id();
-        let Some(record) = self.model.window(&id).filter(|record| !record.pip) else {
+        let Some(record) = self.model.window(&id) else {
             return;
         };
+        if record.pip {
+            // Its hints change with its video's shape.
+            return self.pip_look(&id);
+        }
         let xwayland = window.is_xwayland().get_untracked();
         let hints = hints(window, &record.title, xwayland);
         if hints.above && pip::recognise(&hints) {
@@ -338,11 +582,8 @@ impl Engine {
     /// fits, in the corner the last one was left in.
     pub fn pip_open(&mut self, id: &str, natural: (f64, f64)) -> Option<Box2> {
         let screen = self.pip_screen(id)?;
-        let limits = screen.limits(natural.0 / natural.1.max(1.0));
-        let size = match self.pip.width {
-            Some(width) => limits.size(limits.clamp(width)),
-            None => pip::fit(natural, limits),
-        };
+        let limits = self.pip_limits(id, &screen);
+        let size = limits.whole(self.pip.width.unwrap_or(natural.0));
         // The corner the last one was left in, or the next one no picture
         // of this output rests in.
         let output = self.model.output_of(id);
@@ -365,7 +606,7 @@ impl Engine {
             .find(|corner| !taken.contains(&Rest::Corner(**corner)));
         let rest = Rest::Corner(*free.unwrap_or(&corners[0]));
         self.pip.rests.insert(id.to_owned(), rest);
-        Some(screen.rest(rest, whole(size)))
+        Some(screen.rest(rest, size))
     }
 
     /// A window says after it opened that it is a picture. The rules are
@@ -388,6 +629,7 @@ impl Engine {
         // quarter of the work area's width, at the shape its hints give.
         let aspect = window.x11().get_untracked().and_then(|state| state.aspect);
         let aspect = aspect.unwrap_or(16.0 / 9.0);
+        self.pip_shaped(&id, (aspect, 1.0));
         let width = self
             .pip_screen(&id)
             .map_or(480.0, |screen| (screen.area.w / 4.0).round());
@@ -398,7 +640,7 @@ impl Engine {
             .map(|output| output.geo.rect);
         let ruled = output.and_then(|output| {
             rules::float_rect(&effect, (output.w, output.h), Some((width, width / aspect)))
-                .map(|local| local.translate(output.x, output.y))
+                .map(|local| self.pip_ruled(&id, local.translate(output.x, output.y)))
         });
         if let Some(rect) = ruled.or_else(|| self.pip_open(&id, (width, width / aspect))) {
             self.model.place(&id, rect);
@@ -435,8 +677,7 @@ impl Engine {
                 }
                 rest => rest,
             };
-            let limits = screen.limits(rect.w / rect.h.max(1.0));
-            let size = whole(limits.size(limits.clamp(rect.w)));
+            let size = self.pip_limits(&id, &screen).whole(rect.w);
             if screen.rest(rest, size) != rect || self.pip.rests.get(&id) != Some(&rest) {
                 self.pip_rest(&id, &screen, rest, (0.0, 0.0));
             }
@@ -445,6 +686,7 @@ impl Engine {
 
     pub fn pip_gone(&mut self, id: &str) {
         self.pip.rests.remove(id);
+        self.pip.aspects.remove(id);
         if self.pip.pinch.as_ref().is_some_and(|pinch| pinch.id == id) {
             self.pip.pinch = None;
         }
@@ -495,7 +737,7 @@ impl Engine {
         let start = Box2::new(drawn.x, drawn.y, rect.w, rect.h);
         self.pip.tracker = Tracker::default();
         self.pip.pinch = Some(Pinch {
-            limits: screen.limits(rect.w / rect.h.max(1.0)),
+            limits: self.pip_limits(&id, &screen),
             id,
             start,
             focus,
@@ -511,7 +753,7 @@ impl Engine {
         let shape = pip::pinch(pinch.start, scale, pinch.focus, pinch.pan, pinch.limits);
         let at = (pinch.focus.0 + pinch.pan.0, pinch.focus.1 + pinch.pan.1);
         self.pip.tracker.push(at, now);
-        let (w, h) = whole((shape.rect.w, shape.rect.h));
+        let (w, h) = pinch.limits.whole(shape.rect.w);
         self.model
             .place(&id, Box2::new(shape.rect.x, shape.rect.y, w, h));
         self.scene.sync(&self.model);
@@ -536,12 +778,12 @@ impl Engine {
             self.pip.width = self.pip_box(&pinch.id).map(|rect| rect.w);
         }
         self.scene.release(&pinch.id);
-        let velocity = if cancelled {
-            (0.0, 0.0)
+        let release = if cancelled {
+            Release::default()
         } else {
-            self.pip.tracker.velocity(now)
+            self.pip.tracker.release(now)
         };
-        self.pip_settle(&pinch.id, velocity);
+        self.pip_settle(&pinch.id, release);
     }
 
     /// A finger on the touchscreen, after its client has heard of it.
@@ -569,7 +811,7 @@ impl Engine {
     /// back to rest.
     fn touch_dropped(&mut self, now: f64) {
         match std::mem::replace(&mut self.pip.touch, Touch::Spent) {
-            Touch::Drag { id, .. } => self.pip_settle(&id, (0.0, 0.0)),
+            Touch::Drag { id, .. } => self.pip_settle(&id, Release::default()),
             Touch::Pinch { .. } => self.pinch_end(now, true),
             Touch::Idle => self.pip.touch = Touch::Idle,
             Touch::Pending { .. } | Touch::Spent => {}
@@ -585,11 +827,8 @@ impl Engine {
                     let _ = id;
                     Touch::Spent
                 }
-                Some(id) if self.pip_stashed(&id) => {
-                    COMPOSITOR.input.take_touch();
-                    self.pip_unstash(&id);
-                    Touch::Spent
-                }
+                // A tap or a drag, as any picture's; its tab is not a client
+                // that could have it first.
                 Some(id) => Touch::Pending {
                     id,
                     finger,
@@ -682,19 +921,24 @@ impl Engine {
             Touch::Drag {
                 id, finger: first, ..
             } if first == finger => {
-                let velocity = if cancelled {
-                    (0.0, 0.0)
+                let release = if cancelled {
+                    Release::default()
                 } else {
-                    self.pip.tracker.velocity(now)
+                    self.pip.tracker.release(now)
                 };
-                self.pip_settle(&id, velocity);
+                self.pip_settle(&id, release);
                 Touch::Spent
             }
             Touch::Pinch { fingers, .. } if fingers.0 == finger || fingers.1 == finger => {
                 self.pinch_end(now, cancelled);
                 Touch::Spent
             }
-            Touch::Pending { finger: first, .. } if first == finger => Touch::Spent,
+            Touch::Pending {
+                id, finger: first, ..
+            } if first == finger => {
+                self.pip_unstash(&id);
+                Touch::Spent
+            }
             other => other,
         };
     }
