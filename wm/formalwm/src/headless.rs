@@ -3565,6 +3565,246 @@ fn a_picture_keeps_its_ratio_however_often_it_is_resized() {
     }
 }
 
+/// A client that resizes as Chromium does: the commit that acks a configure
+/// sets its window geometry to the new size and attaches the buffer it has,
+/// and the buffer of that size comes with the next commit.
+struct Lagging {
+    surface: wl_surface::WlSurface,
+    xdg: xdg_surface::XdgSurface,
+    top: xdg_toplevel::XdgToplevel,
+    id: String,
+    drawn: (i32, i32),
+}
+
+impl Lagging {
+    fn open(session: &mut Session, app_id: &str, size: (i32, i32)) -> Self {
+        let (surface, xdg, top) = session.shell_surface(app_id);
+        session.commit(&surface);
+        xdg.set_window_geometry(0, 0, size.0, size.1);
+        session.draw(&surface, size.0, size.1);
+        settle();
+        session.caught_up();
+        let id = id_of(app_id);
+        Lagging {
+            surface,
+            xdg,
+            top,
+            id,
+            drawn: size,
+        }
+    }
+
+    /// The first of the two commits, for a window told another size.
+    fn acks(&mut self, session: &mut Session) -> (i32, i32) {
+        let told = session.configured(&self.top);
+        if told != (0, 0) && told != self.drawn {
+            self.xdg.set_window_geometry(0, 0, told.0, told.1);
+            session.draw(&self.surface, self.drawn.0, self.drawn.1);
+        }
+        told
+    }
+
+    fn catches_up(&mut self, session: &mut Session) {
+        for _ in 0..4 {
+            let drawn = self.drawn;
+            self.drawn = match self.acks(session) {
+                (0, 0) => drawn,
+                told => told,
+            };
+            session.draw(&self.surface, self.drawn.0, self.drawn.1);
+            settle();
+            session.caught_up();
+            if drawn == self.drawn {
+                return;
+            }
+        }
+    }
+
+    /// The pointer takes it where `at` says and lets it go `by` further on,
+    /// the second commit coming before the button is up or after it.
+    fn pulled(
+        &mut self,
+        session: &mut Session,
+        at: (f64, f64),
+        by: (f64, f64),
+        drawn_in_hand: bool,
+    ) {
+        session.pointer_to(at.0, at.1);
+        session.button(ButtonState::Pressed);
+        // More sizes in the hand than are kept of what a client was told.
+        let steps = 2 * crate::engine::TOLD;
+        for _ in 0..steps {
+            session.pointer_by(by.0 / steps as f64, by.1 / steps as f64);
+            ask(|engine| {
+                engine.scene.finish();
+                engine.present();
+                Ok(())
+            })
+            .unwrap();
+        }
+        session.caught_up();
+        let told = self.acks(session);
+        if drawn_in_hand {
+            self.drawn = told;
+            session.draw(&self.surface, told.0, told.1);
+        }
+        session.button(ButtonState::Released);
+        settle();
+        session.caught_up();
+        self.catches_up(session);
+    }
+
+    /// Its box in the model, and what the compositor draws: the client's
+    /// slot in its frame.
+    fn boxes(&self, session: &Session) -> ((f64, f64), (f64, f64)) {
+        let rect = look(&self.id).rect;
+        let decoration = session
+            .state
+            .window_decorations
+            .values()
+            .find(|decoration| decoration.snapshot.id == self.id)
+            .unwrap();
+        let slot = decoration.client_rect;
+        (
+            (rect.w, rect.h),
+            (f64::from(slot.width), f64::from(slot.height)),
+        )
+    }
+}
+
+#[test]
+fn a_picture_is_drawn_whole_when_its_buffer_lags_behind_its_geometry() {
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for scale in ["1", "1.25", "1.6"] {
+        let host = format!(
+            r#"{{ "terminal": "foot", "outputs": [{{ "name": "TEST-1", "scale": {scale} }}] }}"#
+        );
+        let mut session = Session::new("pip-lag", &host, &[test_display("TEST-1")]);
+        let mut pip = Lagging::open(&mut session, "Picture in picture", (160, 90));
+        let whole = |pip: &Lagging, session: &Session, when: &str| {
+            let (rect, drawn) = pip.boxes(session);
+            assert_eq!(drawn, rect, "{when} at {scale}");
+            assert_eq!(rect.1, (rect.0 * 9.0 / 16.0).round(), "{when} at {scale}");
+            let told = (f64::from(pip.drawn.0), f64::from(pip.drawn.1));
+            assert_eq!(told, rect, "{when} at {scale}");
+            rect
+        };
+        pip.catches_up(&mut session);
+        let opened = whole(&pip, &session, "opened");
+        assert!(opened.0 > 160.0, "the rule's box is another size");
+        let mut sizes = std::collections::BTreeSet::new();
+        for turn in 0..8 {
+            let rect = look(&pip.id).rect;
+            let by = [-60.0, 41.0, -13.0, 22.0][turn % 4];
+            let (at, by) = if turn % 3 == 2 {
+                ((rect.x - 5.0, rect.y - 5.0), (by, by * 0.4))
+            } else {
+                ((rect.x - 6.0, rect.center().1), (by, 0.0))
+            };
+            pip.pulled(&mut session, at, by, turn % 2 == 0);
+            let (w, _) = whole(&pip, &session, "pulled");
+            sizes.insert(w as i64);
+        }
+        assert!(sizes.len() > 4, "the hand had it: {sizes:?}");
+
+        // A video of another shape, drawn the same way: the new geometry
+        // over the old buffer is no shape of its own.
+        let (w, h) = ((pip.drawn.0 - 8), (pip.drawn.0 - 8) * 3 / 4);
+        pip.xdg.set_window_geometry(0, 0, w, h);
+        session.draw(&pip.surface, pip.drawn.0, pip.drawn.1);
+        session.caught_up();
+        let ((_, kept), _) = pip.boxes(&session);
+        assert_eq!(kept, f64::from(pip.drawn.1), "at {scale}");
+        pip.drawn = (w, h);
+        session.draw(&pip.surface, w, h);
+        pip.catches_up(&mut session);
+        let (rect, drawn) = pip.boxes(&session);
+        assert_eq!(drawn, rect, "another video at {scale}");
+        assert!((rect.1 - rect.0 * 0.75).abs() <= 1.0, "{rect:?} at {scale}");
+    }
+}
+
+#[test]
+fn a_float_is_drawn_whole_when_its_buffer_lags_behind_its_geometry() {
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for scale in ["1", "1.25", "1.6"] {
+        let host = format!(
+            r#"{{ "terminal": "foot", "outputs": [{{ "name": "TEST-1", "scale": {scale} }}] }}"#
+        );
+        let mut session = Session::new("float-lag", &host, &[test_display("TEST-1")]);
+        rule(
+            "float",
+            rules::Effect {
+                float: Some(true),
+                ..Default::default()
+            },
+        );
+        let mut float = Lagging::open(&mut session, "float", (300, 200));
+        // Wider and lower in one go, so that the new geometry over the old
+        // buffer is a size it was never told.
+        for (turn, by) in [(60.0, -40.0), (-31.0, 22.0), (17.0, 13.0), (-24.0, -8.0)]
+            .into_iter()
+            .cycle()
+            .take(8)
+            .enumerate()
+        {
+            let rect = look(&float.id).rect;
+            let want = (rect.w + by.0, rect.h + by.1);
+            let at = (rect.right() + 5.0, rect.bottom() + 5.0);
+            float.pulled(&mut session, at, by, turn % 2 == 0);
+            let (rect, drawn) = float.boxes(&session);
+            assert!(
+                (rect.0 - want.0).abs() <= 1.0 && (rect.1 - want.1).abs() <= 1.0,
+                "{rect:?} for {want:?} at {scale}"
+            );
+            assert_eq!(drawn, rect, "pulled at {scale}");
+        }
+    }
+}
+
+/// A window of any size told another, over the socket or by a bind: nothing
+/// is in a hand.
+#[test]
+fn a_float_put_somewhere_keeps_that_size_when_its_buffer_lags_behind_its_geometry() {
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut session = Session::new("put-lag", HOST, &[test_display("TEST-1")]);
+    rule(
+        "float",
+        rules::Effect {
+            float: Some(true),
+            ..Default::default()
+        },
+    );
+    let mut float = Lagging::open(&mut session, "float", (300, 200));
+    for (w, h) in [(400.0, 150.0), (250.0, 260.0), (500.0, 300.0)] {
+        let id = float.id.clone();
+        ask(move |engine| {
+            let at = engine
+                .model
+                .window(&id)
+                .ok_or("not in the model")?
+                .float_rect;
+            engine
+                .model
+                .place(&id, formalwm_core::geom::Rect::new(at.x, at.y, w, h));
+            engine.scene.sync(&engine.model);
+            engine.scene.land(&id);
+            engine.commit();
+            Ok(())
+        })
+        .unwrap();
+        session.caught_up();
+        float.catches_up(&mut session);
+        assert_eq!(float.boxes(&session), ((w, h), (w, h)));
+    }
+}
+
 /// The ratio is the client's: one that draws a video of another shape has
 /// its picture follow, and one that will not be smaller is not asked to be.
 #[test]

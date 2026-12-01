@@ -33,9 +33,8 @@ pub struct Win {
     pub asked_fullscreen: bool,
     /// The client has drawn it: Hyprland's mapped.
     pub drawn: bool,
-    /// The sizes its client was told since it last drew the newest of them:
-    /// a buffer at one of these is the client catching up, not a size of
-    /// its own.
+    /// The size its client draws and those it was told since: a buffer at
+    /// one of these is the client catching up, not a size of its own.
     pub told: Vec<(f64, f64)>,
     /// An edge of it is in the pointer's hand.
     pub resizing: bool,
@@ -45,7 +44,7 @@ pub struct Win {
 }
 
 /// How many told sizes a client that never draws them is kept to.
-const TOLD: usize = 32;
+pub const TOLD: usize = 32;
 
 /// Within a pixel: the compositor rounds the rect's edges, not its size.
 fn same((w, h): (f64, f64), (tw, th): (f64, f64)) -> bool {
@@ -53,24 +52,30 @@ fn same((w, h): (f64, f64), (tw, th): (f64, f64)) -> bool {
 }
 
 impl Win {
-    fn tell(&mut self, size: (f64, f64)) {
+    pub fn tell(&mut self, size: (f64, f64)) {
         if self.told.last() == Some(&size) {
             return;
         }
+        // The first is what it draws now, however many come after it.
         if self.told.len() == TOLD {
-            self.told.remove(0);
+            self.told.remove(1);
         }
         self.told.push(size);
     }
 
     /// Whether a buffer of `size` is one the client was told. Once it draws
-    /// the newest, the older ones can no longer come.
+    /// one of them, those before it can no longer come.
     pub fn drew_told(&mut self, size: (f64, f64)) -> bool {
-        if self.told.last().is_some_and(|&last| same(size, last)) {
-            self.told.drain(..self.told.len() - 1);
-            return true;
+        let drew = |&told: &(f64, f64)| same(size, told);
+        let at = if self.told.last().is_some_and(drew) {
+            Some(self.told.len() - 1)
+        } else {
+            self.told.iter().position(drew)
+        };
+        if let Some(at) = at {
+            self.told.drain(..at);
         }
-        self.told.iter().any(|&told| same(size, told))
+        at.is_some()
     }
 }
 

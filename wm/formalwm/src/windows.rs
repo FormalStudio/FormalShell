@@ -567,6 +567,7 @@ impl Engine {
         let effect = win.effect.clone();
         if let Some(win) = self.windows.get_mut(&id) {
             win.sized = true;
+            win.tell((natural.width, natural.height));
         }
         let output = self
             .model
