@@ -262,17 +262,20 @@ impl Engine {
     /// than its client can draw.
     fn pip_limits(&self, id: &str, screen: &Screen) -> Limits {
         let limits = screen.limits(self.pip_aspect(id));
-        let least = self
-            .windows
+        Limits {
+            min: limits.min.max(self.pip_least(id)).min(limits.max),
+            ..limits
+        }
+    }
+
+    /// The least width a picture's client can draw at its ratio.
+    fn pip_least(&self, id: &str) -> f64 {
+        self.windows
             .get(id)
             .and_then(|win| win.handle.size_constraints().get_untracked().min)
             .map_or(0.0, |min| {
-                f64::from(min.width).max(f64::from(min.height) * limits.aspect)
-            });
-        Limits {
-            min: limits.min.max(least).min(limits.max),
-            ..limits
-        }
+                f64::from(min.width).max(f64::from(min.height) * self.pip_aspect(id))
+            })
     }
 
     /// The tab of a picture drawn at `rect`.
@@ -393,9 +396,10 @@ impl Engine {
     }
 
     /// The box a rule gave a picture, filled as far as its own ratio lets it.
+    /// One smaller than its client can draw would hang off the rule's corner.
     pub fn pip_ruled(&self, id: &str, rect: Box2) -> Box2 {
         let free = Limits {
-            min: 1.0,
+            min: self.pip_least(id).max(1.0),
             max: f64::INFINITY,
             aspect: self.pip_aspect(id),
         };

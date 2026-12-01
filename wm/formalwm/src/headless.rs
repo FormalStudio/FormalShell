@@ -3467,6 +3467,29 @@ fn a_rule_places_a_picture_in_picture() {
     assert_eq!((seen.rect.x, seen.rect.y), (area.x, area.y));
 }
 
+/// A rule's box smaller than the client's least size: the picture opens at
+/// that size in the rule's corner, not hanging off it.
+#[test]
+fn a_rule_opens_a_picture_no_smaller_than_its_client_draws() {
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut session = Session::new("pip-least", HOST, &[test_display("TEST-1")]);
+    let (surface, top) = session.bare("Picture in picture");
+    top.set_min_size(400, 225);
+    session.commit(&surface);
+    session.draw(&surface, 400, 225);
+    settle();
+    session.caught_up();
+    let rect = look(&id_of("Picture in picture")).rect;
+    assert_eq!((rect.w, rect.h), (400.0, 225.0));
+    assert_eq!(
+        (rect.right(), rect.bottom()),
+        (WIDTH - 16.0, HEIGHT - 16.0),
+        "the rule's corner and inset"
+    );
+}
+
 /// A player of `size` whose toplevel the test keeps, at rest as a picture.
 fn player(
     session: &mut Session,
