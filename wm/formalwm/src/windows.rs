@@ -34,6 +34,10 @@ pub static FULL: WindowStateKey<bool> = WindowStateKey::new("full", |_| false);
 /// may pick its own: it is still told the rect's size when that changes,
 /// and the compositor reports a size of its own only while it is not held.
 pub static FORCE: WindowStateKey<bool> = WindowStateKey::new("force", |_| true);
+/// The size a float is told, its rect's without the frame: the frame's
+/// edges are whole pixels, so at a fractional scale the compositor's share
+/// of the framed rect is not the size the rect was grown from.
+pub static CLIENT: WindowStateKey<Option<(i32, i32)>> = WindowStateKey::new("client", |_| None);
 /// Told it is tiled on all four edges, which a float must not be: a client
 /// takes that as its size being someone else's to pick.
 pub static TILED: WindowStateKey<bool> = WindowStateKey::new("tiled", |_| false);
@@ -104,6 +108,7 @@ pub fn setup(signals: Signals) {
             .motion_blur(window.state(&SMEAR))
             .z_index(window.state(&Z))
             .force_rect_size(window.state(&FORCE))
+            .client_size(window.state(&CLIENT))
             .tiled(window.state(&TILED))
             .idle(window.state(&IDLE))
             .interactive(window.state(&LIVE))
@@ -263,6 +268,7 @@ impl Engine {
                 drawn: false,
                 told: Vec::new(),
                 resizing: false,
+                grabbed: None,
                 scope,
             },
         );

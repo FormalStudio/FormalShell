@@ -4378,6 +4378,67 @@ fn a_float_that_draws_itself_at_a_new_size_takes_it_about_its_middle() {
     assert_eq!(session.configured(&top), (400, 500));
 }
 
+/// At these scales the frame's two 1 px lines are two pixels each, more
+/// than the two logical pixels a side they are counted as.
+#[test]
+fn a_float_at_a_fractional_scale_is_told_the_size_it_drew() {
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for scale in ["1.5", "1.6"] {
+        let host = format!(
+            r#"{{ "terminal": "foot", "outputs": [{{ "name": "TEST-1", "scale": {scale} }}] }}"#
+        );
+        let mut session = Session::new("fractional", &host, &[test_display("TEST-1")]);
+        rule(
+            "float",
+            rules::Effect {
+                float: Some(true),
+                ..Default::default()
+            },
+        );
+        let (float, top) = session.bare("float");
+        session.commit(&float);
+        session.draw(&float, 300, 200);
+        settle();
+        session.caught_up();
+        for _ in 0..5 {
+            let (w, h) = session.configured(&top);
+            assert_eq!((w, h), (300, 200), "at {scale}");
+            session.draw(&float, w, h);
+            settle();
+            session.caught_up();
+        }
+        assert_eq!(placed("float").1, (300, 200), "at {scale}");
+
+        // In the hand it takes what the hand does and nothing else: the
+        // frame's lit line moves it, the band outside the frame resizes it.
+        let ((x, y), (w, h)) = placed("float");
+        session.pointer_to(f64::from(x + w + 2), f64::from(y + h / 2));
+        session.button(ButtonState::Pressed);
+        session.pointer_by(20.0, 0.0);
+        session.caught_up();
+        session.button(ButtonState::Released);
+        settle();
+        session.caught_up();
+        assert_eq!(placed("float"), ((x + 20, y), (300, 200)), "at {scale}");
+        assert_eq!(session.configured(&top), (300, 200), "at {scale}");
+
+        let ((x, y), (w, h)) = placed("float");
+        session.pointer_to(f64::from(x + w + 6), f64::from(y + h / 2));
+        session.button(ButtonState::Pressed);
+        session.pointer_by(50.0, 0.0);
+        session.caught_up();
+        assert_eq!(placed("float"), ((x, y), (350, 200)), "at {scale}");
+        session.draw(&float, 350, 200);
+        session.button(ButtonState::Released);
+        settle();
+        session.caught_up();
+        assert_eq!(placed("float"), ((x, y), (350, 200)), "at {scale}");
+        assert_eq!(session.configured(&top), (350, 200), "at {scale}");
+    }
+}
+
 #[test]
 fn a_float_in_a_resize_or_under_a_size_rule_keeps_the_size_it_is_told() {
     let _turn = ONE_AT_A_TIME

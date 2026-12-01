@@ -292,13 +292,17 @@ impl Engine {
         let (floating, pip) = (record.floating, record.pip);
         let border = self.frame_of(&id);
         let pointer = (event.current_pointer.x, event.current_pointer.y);
-        let client = Box2::new(
-            event.start_rect.x + event.delta.x,
-            event.start_rect.y + event.delta.y,
-            event.start_rect.width,
-            event.start_rect.height,
-        )
-        .inset(border);
+        let start = match self.grabbed(&id, event.phase == WindowMovePhaseSnapshot::Start, ending) {
+            Some(start) => start,
+            None => Box2::new(
+                event.start_rect.x,
+                event.start_rect.y,
+                event.start_rect.width,
+                event.start_rect.height,
+            )
+            .inset(border),
+        };
+        let client = start.translate(event.delta.x, event.delta.y);
         // A picture has no hot spots: it rests in the corners they are in.
         if pip {
             self.hold_end();
@@ -400,6 +404,29 @@ impl Engine {
         self.commit();
     }
 
+    /// The global rect a float that picks its own size had when the pointer
+    /// took it, for as long as it is held. The compositor's rect is its
+    /// frame's, whose edges are whole pixels: taking the frame's logical
+    /// width off it at a fractional scale is not the window's rect.
+    fn grabbed(&mut self, id: &str, starting: bool, ending: bool) -> Option<Box2> {
+        let record = self.model.window(id)?;
+        if !record.floating || record.pip || self.model.big_of(id).is_some() {
+            return None;
+        }
+        let rest = record.float_rect;
+        let output = self.model.output_of(id)?;
+        let origin = self.model.output(&output)?.geo.rect;
+        let win = self.windows.get_mut(id)?;
+        if starting || win.grabbed.is_none() {
+            win.grabbed = Some(rest.translate(origin.x, origin.y));
+        }
+        if ending {
+            win.grabbed.take()
+        } else {
+            win.grabbed
+        }
+    }
+
     fn window_resize(&mut self, window: Window, event: &WindowResizeEventSnapshot) {
         let id = window.id();
         // A press on its edge is a resize, not a drag of its body.
@@ -421,8 +448,18 @@ impl Engine {
         let box_of =
             |at: &WindowPositionSnapshot| Box2::new(at.x, at.y, at.width, at.height).inset(border);
         let mut rect = box_of(&event.current_rect);
-        if floating && keep {
-            rect = kept_aspect(rect, box_of(&event.start_rect), &event.edges);
+        let starting = event.phase == WindowResizePhaseSnapshot::Start;
+        if let Some(start) = self.grabbed(&id, starting, ending) {
+            let (from, to) = (&event.start_rect, &event.current_rect);
+            rect = Box2::new(
+                start.x + to.x - from.x,
+                start.y + to.y - from.y,
+                (start.w + to.width - from.width).max(1.0),
+                (start.h + to.height - from.height).max(1.0),
+            );
+            if keep {
+                rect = kept_aspect(rect, start, &event.edges);
+            }
         }
         if floating {
             self.model.place(&id, rect);

@@ -38,6 +38,8 @@ pub struct Win {
     pub told: Vec<(f64, f64)>,
     /// An edge of it is in the pointer's hand.
     pub resizing: bool,
+    /// Its global rect when the pointer took it to move or resize it.
+    pub grabbed: Option<formalwm_core::geom::Rect>,
     pub scope: Scope,
 }
 
@@ -386,6 +388,7 @@ impl Engine {
             window
                 .state(&windows::RECT)
                 .set(Rect::new(at.x, at.y, 0.0, 0.0));
+            window.state(&windows::CLIENT).set(None);
             return None;
         }
         let float = matches!(visual.layer, Layer::Float | Layer::Pinned);
@@ -395,6 +398,9 @@ impl Engine {
         let full = visual.layer == Layer::Fullscreen;
         let grow = if full { 0.0 } else { self.frame_of(&visual.id) };
         let (w, h) = visual.size;
+        window
+            .state(&windows::CLIENT)
+            .set(Some((w.round() as i32, h.round() as i32)));
         // Under the overview the scene's box goes through its lens.
         // A picture in picture is the output's and not a workspace's: the
         // overview leaves it where it is, over the panels.
