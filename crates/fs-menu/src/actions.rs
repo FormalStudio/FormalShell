@@ -789,7 +789,7 @@ mod tests {
         assert_eq!(Run::parse("@ipc:wifi.activate:Home:5G"), Run::Intent(Intent::WifiActivate("Home:5G".into())));
         assert_eq!(Run::parse("@ipc:app.open"), call("app", "open", &[]));
         assert_eq!(Run::parse("@ipc:panel.open:audio"), call("panel", "open", &["audio"]));
-        assert_eq!(Run::parse("formalshell-ipc call screenshot full default"), call("screenshot", "full", &["default"]));
+        assert_eq!(Run::parse("formalshell-ipc call screenshot open selection"), call("screenshot", "open", &["selection"]));
         assert_eq!(Run::parse("formalshell-ipc call panel open $X"), Run::Shell("formalshell-ipc call panel open $X".into()));
         assert_eq!(Run::parse("formalshell-ipc call panel"), Run::Shell("formalshell-ipc call panel".into()));
         assert_eq!(Run::parse("foot -e htop"), Run::Shell("foot -e htop".into()));

@@ -2,7 +2,7 @@
 # shellcheck disable=SC2034,SC2154  # dev/smoke.sh reads leg_* and supplies shot_dir, the *_bin paths and fail()
 # --host-binds: the command lines the owner's Hyprland binds
 # run, in the shape the Lua config writes them (`formalshell ipc --any-display call ...`
-# fifteen times (`screenshot full` takes its processing word, `default`, as `screenshot pick` does), `formalshell theme mode toggle` once), through the
+# fifteen times, `formalshell theme mode toggle` once), through the
 # package's own `formalshell` entry point against the running shell. Each
 # must exit 0 and answer something other than a missing target or function.
 # `theme mode toggle` is also read back off `theme status`, and an unknown
@@ -46,8 +46,8 @@ run $fs ipc --any-display call display brightnessStep 5
 run $fs ipc --any-display call media playPause
 run $fs ipc --any-display call media next
 run $fs ipc --any-display call media previous
-run $fs ipc --any-display call screenshot full default
-run $fs ipc --any-display call screenshot pick smart default
+run $fs ipc --any-display call screenshot full
+run $fs ipc --any-display call screenshot open ""
 run $fs ipc --any-display call menu toggle
 run $fs ipc --any-display call menu summon emoji
 run $fs ipc --any-display call menu summon clipboard

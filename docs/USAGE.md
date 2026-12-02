@@ -142,7 +142,9 @@ as the bind's action.
 | `SUPER+SHIFT+SPACE` | `bar chevron toggle` |
 | `SUPER+CTRL+L` | `lock lock` |
 | `ALT+TAB` / `ALT+SHIFT+TAB` | `switcher next` / `switcher prev`, release of Alt for `switcher commit` |
-| `PRINT` | `screenshot pick smart default`, the picker with the toolbar |
+| `PRINT` | `screenshot open ""`, the capture overlay |
+| `SHIFT+PRINT` | `screenshot full` |
+| `SUPER+SHIFT+S` | `screenshot annotate ""`, the overlay with Annotate on |
 | `SUPER+CTRL+PRINT` | `capture text`, OCR straight to the clipboard |
 | `ALT+PRINT` | `record toggle screen none` |
 | `SUPER+CTRL+V` | `menu summon clipboard` |
@@ -3777,29 +3779,54 @@ not on the picker route, or path not a single in the current listing`.
 
 ## Screenshots
 
-One IPC target holds every capture. `full` grabs the whole output with no
-interaction, `pick` opens the shell's own region picker (the one you want on
-your main capture chord), and `region` runs bare `slurp` for anyone who
-prefers it.
+`screenshot open` puts the capture overlay over every output: each one is
+grabbed first and drawn 1:1 under a scrim, so nothing on screen moves while
+you choose, and the overlay never appears in its own picture. Nothing has to
+be picked first:
 
-However the rectangle is chosen, the capture lands as
-`<screenshot.directory>/screenshot-<timestamp>.png` and on the clipboard as
-`image/png`, and a `SCREENSHOT SAVED` notification carries the path.
+| Do | Takes |
+| --- | --- |
+| Drag | a region; a size readout sits at its top-left |
+| Click a window (moving no more than 4px) | that window, its title in the readout |
+| Click the desktop | that output |
+| Wheel | the windows on that output, top first, stopping at either end |
+| `Tab`, `Shift+Tab`, arrows | the windows, then the outputs |
+| `Return` | what is selected |
+| `Escape`, right click | cancel (`Escape` closes an open menu first) |
 
-All three take a processing argument for that: `default` is disk and
-clipboard both, `copy` is the clipboard alone and writes no file, `save` skips
-the clipboard. It is required on every call, so a capture never inherits what
-the previous one asked for.
+The toolbar card at the bottom of the focused output, every button with a
+tooltip:
 
-With `clipssh.autoSendImages` on (see [Clipboard](#clipboard)) the clipboard
-copy triggers the upload, so a screenshot ends up as a URL ready to paste.
+| Button | Key | Does |
+| --- | --- | --- |
+| Screen, Selection, Window | `1`, `2`, `3` | what a click or drag means: Screen takes the output under the pointer (`Return` the focused one), Window ignores drags, Selection is the default |
+| Annotate | `E` | the selection stays up: a region gets eight handles and moves by a drag, and `Return` or the check button takes it |
+| Timer | | Off, 3, 5 or 10 seconds: the overlay comes down, a countdown chip counts where the toolbar stood, and grim photographs the live screen |
+| Pointer | | the pointer in the picture (grim `-c`) |
+| Record | `R` | a finished selection starts the recorder instead, its line red; while a recording runs the button stops it |
+| Audio | | the recording's sound: Off, Desktop, or Desktop and microphone |
+| Close | | cancel |
+
+Annotate, Timer, Pointer and Audio are remembered in `state.json`
+(`capture`); `screenshot annotate` turns Annotate on for one run only.
+Recording starts through the same path `record start` uses, with the
+overlay unmapped first, since wf-recorder records live content.
+
+A shot is cut out of the freeze at the output's own pixels, saved as
+`<screenshot.directory>/screenshot-<timestamp>.png`, and copied as
+`image/png`, then a `SCREENSHOT SAVED` notification carries the path. With
+`save` off the file goes to the runtime directory instead
+(`SCREENSHOT COPIED`). With `clipssh.autoSendImages` on (see
+[Clipboard](#clipboard)) the copy triggers the upload, so a screenshot ends
+up as a URL ready to paste.
 
 ```jsonc
 // ~/.config/formalshell/settings.json
 {
   "screenshot": {
     "directory": "/home/youruser/Pictures/Screenshots",
-    "editor": "tensaku-edit",
+    "save": true,
+    "clipboard": true,
     "timeoutSeconds": 90
   }
 }
@@ -3809,110 +3836,45 @@ copy triggers the upload, so a screenshot ends up as a URL ready to paste.
 # home-manager
 programs.formalshell.settings.screenshot = {
   directory = "/home/youruser/Pictures/Screenshots";
-  editor = "tensaku-edit";
+  save = true;
+  clipboard = true;
   timeoutSeconds = 90;
 };
 ```
 
-The directory is created on first capture. `region`'s slurp overlay is styled
-from the live theme. Escape or a right click inside slurp is a cancel rather
-than an error: no toast, no `lastError`. An unanswered selection auto-cancels
-after `timeoutSeconds` with a `SCREENSHOT CANCELLED` notification.
+`thumbnail`, `thumbnailSeconds` and `windowShadow` are read and reported by
+`status` but change nothing yet. The directory is created on first capture.
+An overlay left alone auto-cancels after `timeoutSeconds` with a
+`SCREENSHOT CANCELLED` notification; `Escape` and a right click raise none.
 
 The IPC reply is the path the capture is writing toward, not a completion
-signal, since the call answers straight away while slurp waits on you. A real
-failure fires `SCREENSHOT FAILED` and lands in `status`'s `lastError`.
+signal. A real failure fires `SCREENSHOT FAILED` and lands in `status`'s
+`lastError`.
 
-### The region picker
-
-`pick` opens a full-screen overlay holding exclusive keyboard focus. Before it
-maps, every output is grabbed and the surface renders those frames 1:1, so
-screen content cannot shift while you choose, and the capture then photographs
-that freeze. The overlay never appears in its own screenshot.
-
-Four modes, named the same as Omarchy's so a ported keybind reads the same:
-`smart` (freeform drag with window and display rectangles hinted, and a bare
-click snapping to whatever it landed in), `region` (freeform only), `windows`
-(snap to a window), and `fullscreen` (the focused output, no interaction at
-all).
-
-The toolbar along the bottom is this shell's answer to macOS's Cmd+Shift+5
-panel: one surface where you choose what to capture, whether to shoot or
-record it, and commit. Its two rows are Shot and Rec, each with Screen, Window
-and Region:
-
-| Key | Row | Selects |
-| --- | --- | --- |
-| `1` | Shot | Screen: the display under the pointer |
-| `2` | Shot | Window: a window, highlighted or named |
-| `3` | Shot | Region: freeform drag, snapping on a bare click |
-| `4` | Rec | Screen, recorded |
-| `5` | Rec | Window, recorded |
-| `6` | Rec | Region, recorded |
-
-| Key | Does |
-| --- | --- |
-| `Return` | Capture or record what is selected |
-| `Ctrl+Return` | Capture the whole display under it |
-| `Tab`, `Shift+Tab` | Cycle windows in reading order |
-| Arrows | Move the selection spatially |
-| `1` to `6` | Select a toolbar cell |
-| `Escape`, right click | Cancel |
-
-Recording starts through the same path `record start` uses: the same
-wf-recorder child, destination, `RECORDING SAVED` notification and
-`recording.audio` setting. Unlike a shot, the picker unmaps itself before the
-recorder starts, because wf-recorder records live content and an overlay still
-on screen would be the first thing in the file.
-
-The second argument picks what happens with the result: `default` saves to
-disk and the clipboard and then offers the editor, `copy` is clipboard only,
-`save` writes the file and stops. **Both arguments are required**:
-`screenshot pick smart` is rejected before the handler runs, so a keybind
-written that way does nothing.
-
-**A window the compositor reports no box for cannot be taken.** Hyprland
-reports a rectangle for every window it does not hide; an unfocused member of
-a tabbed group is the case that has none. grim crops with a rectangle and
-wf-recorder takes nothing else, so those windows can be neither shot nor
-recorded. They stay listed under a `Cannot capture: no compositor geometry`
-header, dimmed and unselectable.
-
-### Annotating
-
-The `SCREENSHOT SAVED` notification carries an `EDIT` action, and clicking
-the card body does the same. Both hand the PNG to `screenshot.editor`, as does
-`screenshot edit` from a keybind. The default is
-[Tensaku](https://tensaku.dev), a Wayland annotation editor this flake
-packages; it takes its input as a flag rather than a positional argument,
-which is what the `tensaku-edit` wrapper adapts. Any editor accepting
-`<editor> <path>` works. A launch failure is its own `EDITOR FAILED`
-notification and never reports the capture as failed, since by then the PNG is
-saved and on the clipboard.
+**A window the compositor reports no box for cannot be taken.** An
+unfocused member of a tabbed group is the case that has none; `status`
+counts them as `namedWindows` beside the `drawableWindows` it can take.
 
 ```sh
-fs screenshot full default          # whole output, no interaction
-fs screenshot pick smart default    # mode then processing, both required
-fs screenshot pick windows copy     # snap to a window, clipboard only
-fs screenshot region default        # bare slurp rectangle, same pipeline
-fs screenshot edit ""               # "" opens the last capture, a path opens that file
+fs screenshot open ""        # the overlay; or screen | selection | window
+fs screenshot annotate ""    # the same with Annotate on for this run
+fs screenshot full           # the focused output at once, no overlay
+fs screenshot key tab        # return | escape | tab | shift-tab | left | right | up | down | 1 | 2 | 3 | e | r
+fs screenshot tool timer-5   # screen | selection | window | annotate | timer | timer-<0|3|5|10> | pointer
+                             # | record | audio | audio-<none|desktop|desktopmic> | done | close
 fs screenshot cancel
-fs screenshot status                # {"capturing":…,"lastPath":…,"lastError":…,"lastCancelled":…}
-fs screenshot pickerStatus          # {"open":…,"mode":…,"action":…,"tool":…,"drawableWindows":…,"namedWindows":…,"selection":…}
-fs screenshot key tab               # return | ctrl-return | tab | shift-tab | left | right | up | down | escape | 1..6
+fs screenshot status         # {"capturing":…,"recording":…,"lastPath":…,"lastError":…,"output":{…},"overlay":{…}}
 ```
 
-`pickerStatus`'s `drawableWindows` and `namedWindows` are how many windows the
-picker can draw against how many it can only name.
-
-**Which one to bind.** `pick smart default` is the route with the toolbar,
-keyboard window selection and recording, so it belongs on your main capture
-chord. `region` and `full` are non-interactive: no toolbar, no recording.
+`status`'s `overlay` carries the stage (`select`, `dragging`, `held`), the
+scope, the toggles, the open menu, the selection with its kind and label, a
+countdown's seconds, and the toolbar's card and buttons (by their `tool`
+word) in global coordinates.
 
 ```lua
-hl.bind("Print", hl.dsp.exec_cmd("formalshell-ipc call screenshot pick smart default"))
-hl.bind("SHIFT + Print", hl.dsp.exec_cmd("formalshell-ipc call screenshot full default"))
-hl.bind("SUPER + Print", hl.dsp.exec_cmd("formalshell-ipc call screenshot edit ''"))
+hl.bind("Print", hl.dsp.exec_cmd("formalshell-ipc call screenshot open ''"))
+hl.bind("SHIFT + Print", hl.dsp.exec_cmd("formalshell-ipc call screenshot full"))
+hl.bind("SUPER + SHIFT + S", hl.dsp.exec_cmd("formalshell-ipc call screenshot annotate ''"))
 ```
 
 ## Text and color capture
@@ -3964,10 +3926,8 @@ fs capture status   # {"capturing":…,"mode":…,"lastHex":…,"lastText":…,"
 ```
 
 `text` and `color` share one busy flag and one watchdog, so they never race
-each other for the pointer. Nothing coordinates this target with
-`screenshot`'s own slurp: firing `screenshot region` and `capture text` at the
-same moment puts two overlays on screen and the second one gets the click. The
-menu's `Capture` node carries both as rows.
+each other for the pointer. The menu's `Capture` node carries both as
+rows.
 
 ## Screen recording
 
@@ -4053,7 +4013,7 @@ fs record status          # {"active":…,"scope":…,"audio":…,"path":…,"el
 
 Every argument is required, so pass `""` to take a default rather than leaving
 it out. `start` answers with the destination path rather than a completion
-signal, the same contract `screenshot region` has. An unknown scope or audio
+signal, the same contract `screenshot open` has. An unknown scope or audio
 mode comes back as an error naming what is accepted.
 
 While a recording runs, the bar's indicators slot carries an urgent cell and

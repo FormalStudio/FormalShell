@@ -492,7 +492,11 @@ pub fn calendar_life(doc: &(impl Doc + ?Sized)) -> (Option<f64>, Option<f64>) {
 
 pub const SCREENSHOT_TIMEOUT_SECONDS: Number = Number::new("screenshot.timeoutSeconds", 90.0);
 pub const CAPTURE_TIMEOUT_SECONDS: Number = Number::new("capture.timeoutSeconds", 90.0);
-pub const SCREENSHOT_EDITOR: Word = Word::new("screenshot.editor", "tensaku-edit");
+pub const SCREENSHOT_SAVE: Flag = Flag::new("screenshot.save", true);
+pub const SCREENSHOT_CLIPBOARD: Flag = Flag::new("screenshot.clipboard", true);
+pub const SCREENSHOT_THUMBNAIL: Flag = Flag::new("screenshot.thumbnail", true);
+pub const SCREENSHOT_THUMBNAIL_SECONDS: Number = Number::new("screenshot.thumbnailSeconds", 5.0);
+pub const SCREENSHOT_WINDOW_SHADOW: Flag = Flag::new("screenshot.windowShadow", true);
 pub const OCR_LANGUAGE: Word = Word::new("capture.ocrLanguage", "eng");
 pub const RECORDING_TIMEOUT_SECONDS: Number = Number::new("recording.timeoutSeconds", 90.0);
 pub const RECORDING_AUDIO: Word = Word::new("recording.audio", "none");

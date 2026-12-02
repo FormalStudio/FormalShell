@@ -199,13 +199,12 @@ target screensaver
   function frame(n: int): string
   function frameInfo(): string
 target screenshot
-  function full(processing: string): string
-  function region(processing: string): string
-  function cancel(): string
-  function pick(mode: string, processing: string): string
+  function open(mode: string): string
+  function annotate(mode: string): string
+  function full(): string
   function key(name: string): string
-  function pickerStatus(): string
-  function edit(path: string): string
+  function tool(name: string): string
+  function cancel(): string
   function status(): string
 target capture
   function text(): string

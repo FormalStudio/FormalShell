@@ -56,8 +56,8 @@ pub fn capture_entries() -> Entries {
     e.insert("capture.record".into(), Entry::labelled("Record Screen").with_icon_name("video").with_icon("\u{F0567}").with_action(IpcCall::new("record", "toggle").arg("screen").arg("none")));
     e.insert("capture.stop".into(), Entry::labelled("Stop Recording").with_icon_name("square").with_icon("\u{F04DB}").with_action(IpcCall::new("record", "stop")));
     e.insert("capture.gif".into(), Entry::labelled("Video To GIF").with_icon_name("film").with_icon("\u{F0D78}").with_action(IpcCall::new("record", "gif").arg("")));
-    e.insert("capture.screenshot".into(), Entry::labelled("Screenshot").with_icon_name("camera").with_icon("\u{F0100}").with_action(IpcCall::new("screenshot", "full").arg("default")));
-    e.insert("capture.region".into(), Entry::labelled("Screenshot Region").with_icon_name("crop").with_icon("\u{F0489}").with_action(IpcCall::new("screenshot", "region").arg("default")));
+    e.insert("capture.screenshot".into(), Entry::labelled("Screenshot").with_icon_name("camera").with_icon("\u{F0100}").with_action(IpcCall::new("screenshot", "full")));
+    e.insert("capture.region".into(), Entry::labelled("Screenshot Region").with_icon_name("crop").with_icon("\u{F0489}").with_action(IpcCall::new("screenshot", "open").arg("selection")));
     e.insert("system.console".into(), Entry::labelled("Console").with_icon_name("terminal").with_icon("\u{F018D}").with_action(IpcCall::new("console", "toggle")));
     e.insert("system.screensaver".into(), Entry::labelled("Screensaver").with_icon_name("monitor-off").with_icon("\u{F0D90}").with_action(IpcCall::new("screensaver", "start")));
     e.insert("system.plugins".into(), Entry::labelled("Plugins").with_icon_name("puzzle").with_icon("\u{F0431}"));

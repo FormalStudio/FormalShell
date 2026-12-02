@@ -1,20 +1,18 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034,SC2154  # dev/smoke.sh reads leg_* and supplies shot_dir, the *_bin paths and fail()
-# --screenshot drives the `screenshot` IPC target's two non-picker routes.
-# First the region/cancel round trip: `screenshot region` starts a real
-# themed slurp, which blocks on a drag no headless run can supply (the exact
-# stuck state the cancel path exists for), proven by pgrep plus
-# capturing:true; `screenshot cancel` then has to kill it and settle to
-# capturing:false / lastCancelled:true / empty lastError with no file
-# written. Then the full capture in the same session: `screenshot full`
-# replies synchronously with the destination path while the grim/wl-copy
-# pipeline it starts runs on, and wl-paste's own type list is what proves
-# the copy half landed.
+# --screenshot drives the `screenshot` IPC target's own routes, with no
+# pointer or key. First the open/cancel round trip: `screenshot open ""`
+# freezes the outputs and maps the overlay (`formalshell:capture` in the
+# compositor's layers, capturing:true), and `screenshot cancel` has to take
+# it down and settle to capturing:false / lastCancelled:true / empty
+# lastError with no file written. Then the full capture in the same
+# session: `screenshot full` replies at once with the destination path
+# while the grim/wl-copy pipeline it starts runs on, and wl-paste's own
+# type list is what proves the copy half landed.
 #
 # No screenshot.directory in the settings fixture on purpose: the capture
 # landing under the isolated HOME's Pictures/Screenshots is what proves the
-# documented default resolves. Slurp's overlay look and a real drag stay
-# host-trial: this rig has no synthetic pointer.
+# documented default resolves. The overlay on a real pointer is --capture's.
 leg_screenshot_flag="--screenshot"
 leg_screenshot_order=205
 leg_screenshot_compositors="hyprland shoji"
@@ -24,12 +22,12 @@ leg_screenshot_needs="wl-paste file jq"
 screenshot_reply_path="$shot_dir/screenshot-reply.txt"
 screenshot_status_path="$shot_dir/screenshot-status.json"
 screenshot_types_path="$shot_dir/screenshot-types.txt"
-screenshot_region_reply_path="$shot_dir/screenshot-region-reply.txt"
-screenshot_region_status_path="$shot_dir/screenshot-region-status.json"
+screenshot_open_reply_path="$shot_dir/screenshot-open-reply.txt"
+screenshot_open_status_path="$shot_dir/screenshot-open-status.json"
 screenshot_cancel_reply_path="$shot_dir/screenshot-cancel-reply.txt"
 screenshot_cancelled_status_path="$shot_dir/screenshot-cancelled-status.json"
-screenshot_slurp_before_path="$shot_dir/screenshot-slurp-before.txt"
-screenshot_slurp_after_path="$shot_dir/screenshot-slurp-after.txt"
+screenshot_layers_before_path="$shot_dir/screenshot-layers-open.json"
+screenshot_layers_after_path="$shot_dir/screenshot-layers-cancelled.json"
 
 leg_screenshot_timing() {
   leg_timing 45
@@ -39,15 +37,15 @@ leg_screenshot_drive() {
   local script="$shot_dir/screenshot-drive.sh"
   write_script "$script" <<EOF
 #!/usr/bin/env bash
-$ipc call screenshot region "" > "$screenshot_region_reply_path" 2>&1
-sleep 1
-pgrep -x slurp > "$screenshot_slurp_before_path" 2>&1
-$ipc call screenshot status > "$screenshot_region_status_path" 2>&1
+$ipc call screenshot open "" > "$screenshot_open_reply_path" 2>&1
+until_jq 10 "$screenshot_open_status_path" '.overlay.open == true' call screenshot status
+sleep 0.5
+"$wmctl_bin" -j layers > "$screenshot_layers_before_path" 2>&1
 $ipc call screenshot cancel > "$screenshot_cancel_reply_path" 2>&1
 sleep 1
-pgrep -x slurp > "$screenshot_slurp_after_path" 2>&1 || true
+"$wmctl_bin" -j layers > "$screenshot_layers_after_path" 2>&1
 $ipc call screenshot status > "$screenshot_cancelled_status_path" 2>&1
-$ipc call screenshot full "" > "$screenshot_reply_path" 2>&1
+$ipc call screenshot full > "$screenshot_reply_path" 2>&1
 for _ in \$(seq 1 20); do
   $ipc call screenshot status > "$screenshot_status_path" 2>&1
   if "$jq_bin" -e '.capturing == false' "$screenshot_status_path" > /dev/null 2>&1; then
@@ -61,35 +59,33 @@ EOF
 }
 
 leg_screenshot_assert() {
-  local screenshot_region_file screenshot_file
-  if [ ! -s "$screenshot_region_reply_path" ]; then
-    fail "no screenshot region IPC reply produced"
+  local screenshot_open_file screenshot_file
+  if [ ! -s "$screenshot_open_reply_path" ]; then
+    fail "no screenshot open IPC reply produced"
   fi
-  cat "$screenshot_region_reply_path"
-  screenshot_region_file=$(head -n1 "$screenshot_region_reply_path" | tr -d '\r')
-  case "$screenshot_region_file" in
-    error*|"") fail "screenshot region replied with an error: $(cat "$screenshot_region_reply_path")" ;;
+  cat "$screenshot_open_reply_path"
+  screenshot_open_file=$(head -n1 "$screenshot_open_reply_path" | tr -d '\r')
+  case "$screenshot_open_file" in
+    error*|"") fail "screenshot open replied with an error: $(cat "$screenshot_open_reply_path")" ;;
   esac
-  if [ ! -s "$screenshot_slurp_before_path" ]; then
-    fail "no slurp process found while the region capture was pending, slurp never launched"
-  fi
-  expect_jq "$screenshot_region_status_path" '.capturing == true' "status did not report capturing:true while slurp was pending"
+  "$jq_bin" -e "$layers_jq"'layer("formalshell:capture") | length >= 1' "$screenshot_layers_before_path" > /dev/null \
+    || fail "no formalshell:capture layer while the overlay was open"
+  expect_jq "$screenshot_open_status_path" '.capturing == true and .overlay.open == true' "status did not report the open overlay"
   if ! grep -q '^ok$' "$screenshot_cancel_reply_path"; then
     fail "screenshot cancel did not return ok. Got: $(cat "$screenshot_cancel_reply_path" 2>/dev/null)"
   fi
-  if [ -s "$screenshot_slurp_after_path" ]; then
-    fail "slurp still running after cancel (pids: $(cat "$screenshot_slurp_after_path"))"
-  fi
+  "$jq_bin" -e "$layers_jq"'layer("formalshell:capture") | length == 0' "$screenshot_layers_after_path" > /dev/null \
+    || fail "the overlay's layer outlived its cancel"
   if [ ! -s "$screenshot_cancelled_status_path" ]; then
     fail "no post-cancel screenshot status produced"
   fi
   cat "$screenshot_cancelled_status_path"
   expect_jq "$screenshot_cancelled_status_path" '.capturing == false and .lastCancelled == true and .lastError == ""' \
     "post-cancel status did not settle to a clean cancel"
-  if [ -e "$screenshot_region_file" ]; then
-    fail "cancelled region capture still wrote a file: $screenshot_region_file"
+  if [ -e "$screenshot_open_file" ]; then
+    fail "the cancelled overlay still wrote a file: $screenshot_open_file"
   fi
-  echo "SMOKE_SCREENSHOT_CANCEL region pending to cancelled clean, slurp killed, no file at $screenshot_region_file"
+  echo "SMOKE_SCREENSHOT_CANCEL overlay open to cancelled clean, its layer gone, no file at $screenshot_open_file"
 
   if [ ! -s "$screenshot_reply_path" ]; then
     fail "no screenshot IPC reply produced"

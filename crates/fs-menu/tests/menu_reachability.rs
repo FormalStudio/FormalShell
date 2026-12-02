@@ -111,8 +111,8 @@ fn tray_provider_rows_activate_by_id() {
 fn capture_entries_covers_the_rest_of_the_sweep() {
     let entries = capture_entries();
     let action = |id: &str| entries[id].action.as_ref().map(ToString::to_string).unwrap_or_default();
-    assert_eq!(action("capture.screenshot"), "@ipc:screenshot.full:default");
-    assert_eq!(action("capture.region"), "@ipc:screenshot.region:default");
+    assert_eq!(action("capture.screenshot"), "@ipc:screenshot.full");
+    assert_eq!(action("capture.region"), "@ipc:screenshot.open:selection");
     assert_eq!(action("system.console"), "@ipc:console.toggle");
     assert_eq!(action("system.screensaver"), "@ipc:screensaver.start");
     assert_eq!(action("system.plugins.list"), "@ipc:plugins.list");

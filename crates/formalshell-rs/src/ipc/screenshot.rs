@@ -1,46 +1,43 @@
-//! `screenshot`: full, region and the picker's pick,
-//! its headless keys and status, the editor, and cancel.
+//! `screenshot`: the capture overlay opened, with or without Annotate,
+//! the focused output at once, the overlay's keys and toolbar driven
+//! headless, cancel, and the status.
 
 use super::registry::{Function, Json, Reply, Target, Type, Value, ok};
+use crate::surfaces::capture::picker::Scope;
 use crate::wayland::capture_host as cap;
 use crate::wayland::App;
 
-const PROCESSING: (&str, Type) = ("processing", Type::String);
+const MODE: (&str, Type) = ("mode", Type::String);
 
-fn full(app: &mut App, a: &[Value]) -> Reply {
-    cap::shot_start(app, false, cap::Processing::parse(a[0].str())).map(Json::String)
+fn open(app: &mut App, a: &[Value]) -> Reply {
+    cap::open(app, Scope::parse(a[0].str())?, false).map(Json::String)
 }
 
-fn region(app: &mut App, a: &[Value]) -> Reply {
-    cap::shot_start(app, true, cap::Processing::parse(a[0].str())).map(Json::String)
+fn annotate(app: &mut App, a: &[Value]) -> Reply {
+    cap::open(app, Scope::parse(a[0].str())?, true).map(Json::String)
 }
 
-fn cancel(app: &mut App, _: &[Value]) -> Reply {
-    cap::shot_cancel(app, "cancelled on demand")?;
-    ok()
-}
-
-fn pick(app: &mut App, a: &[Value]) -> Reply {
-    cap::shot_pick(app, a[0].str(), cap::Processing::parse(a[1].str())).map(Json::String)
+fn full(app: &mut App, _: &[Value]) -> Reply {
+    cap::full(app).map(Json::String)
 }
 
 fn key(app: &mut App, a: &[Value]) -> Reply {
-    cap::picker_key(app, a[0].str())?;
+    cap::key(app, a[0].str())?;
     ok()
 }
 
-fn picker_status(app: &mut App, _: &[Value]) -> Reply {
-    Ok(cap::picker_status(app))
+fn tool(app: &mut App, a: &[Value]) -> Reply {
+    cap::tool(app, a[0].str())?;
+    ok()
 }
 
-fn edit(app: &mut App, a: &[Value]) -> Reply {
-    let path = if a[0].str().is_empty() { app.capture.shot.last_path.clone() } else { a[0].str().to_owned() };
-    cap::shot_edit(app, &path)?;
+fn cancel(app: &mut App, _: &[Value]) -> Reply {
+    cap::cancel(app, "cancelled on demand")?;
     ok()
 }
 
 fn status(app: &mut App, _: &[Value]) -> Reply {
-    Ok(cap::shot_status(app))
+    Ok(cap::status(app))
 }
 
 pub fn target() -> Target<App> {
@@ -48,13 +45,12 @@ pub fn target() -> Target<App> {
         name: "screenshot",
         reads_screen: true,
         functions: vec![
-            Function { name: "full", params: &[PROCESSING], ret: Type::String, call: full },
-            Function { name: "region", params: &[PROCESSING], ret: Type::String, call: region },
-            Function { name: "cancel", params: &[], ret: Type::String, call: cancel },
-            Function { name: "pick", params: &[("mode", Type::String), PROCESSING], ret: Type::String, call: pick },
+            Function { name: "open", params: &[MODE], ret: Type::String, call: open },
+            Function { name: "annotate", params: &[MODE], ret: Type::String, call: annotate },
+            Function { name: "full", params: &[], ret: Type::String, call: full },
             Function { name: "key", params: &[("name", Type::String)], ret: Type::String, call: key },
-            Function { name: "pickerStatus", params: &[], ret: Type::String, call: picker_status },
-            Function { name: "edit", params: &[("path", Type::String)], ret: Type::String, call: edit },
+            Function { name: "tool", params: &[("name", Type::String)], ret: Type::String, call: tool },
+            Function { name: "cancel", params: &[], ret: Type::String, call: cancel },
             Function { name: "status", params: &[], ret: Type::String, call: status },
         ],
     }

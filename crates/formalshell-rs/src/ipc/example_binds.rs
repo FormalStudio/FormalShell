@@ -12,10 +12,12 @@ use crate::install::IPC_CALL;
 
 const EXAMPLE: &str = include_str!("../../../../docs/examples/hyprland/formalshell.lua");
 
-/// The string literal opening `s`, and what follows it.
+/// The string literal opening `s`, in either quote, and what follows it.
 fn literal(s: &str) -> Option<(&str, &str)> {
-    let s = s.trim_start().strip_prefix('"')?;
-    let end = s.find('"')?;
+    let s = s.trim_start();
+    let quote = s.chars().next().filter(|c| *c == '"' || *c == '\'')?;
+    let s = &s[1..];
+    let end = s.find(quote)?;
     Some((&s[..end], &s[end + 1..]))
 }
 
@@ -67,7 +69,8 @@ fn every_bind_reaches_a_function() {
     let failures: Vec<String> = calls
         .iter()
         .filter_map(|words| {
-            let argv: Vec<String> = std::iter::once("call").chain(words.split_whitespace()).map(str::to_owned).collect();
+            // `""` is the shell's empty argument, which fs_call's command line hands on.
+            let argv: Vec<String> = std::iter::once("call").chain(words.split_whitespace()).map(|w| if w == "\"\"" { String::new() } else { w.to_owned() }).collect();
             match cli::parse(&argv) {
                 Ok(Request::Call { target, function, args }) => registry.check(&target, &function, &args).err(),
                 Ok(_) => Some("not a call".into()),

@@ -1,6 +1,7 @@
-//! Logic behind the two capture-side IPC targets: `capture` (pull something
-//! off the screen into the clipboard) and `record` (video). No clock reads and
-//! no IO: every function takes its inputs and returns a value.
+//! Logic behind the capture-side IPC targets: `capture` (pull something off
+//! the screen into the clipboard), `record` (video) and `screenshot`'s held
+//! selection (its grips, resize and move). No clock reads and no IO: every
+//! function takes its inputs and returns a value.
 //!
 //! The argv builders return plain vectors that go straight onto a child
 //! process with no shell in between, so a recording directory carrying a space
@@ -500,6 +501,164 @@ pub fn webcam_geometry(size_name: &str, region: Region, margin: f64) -> WebcamGe
     WebcamGeometry { width, height, x: js::round(x), y: js::round(y) }
 }
 
+impl Region {
+    pub fn new(x: f64, y: f64, width: f64, height: f64) -> Self {
+        Self { x, y, width, height }
+    }
+
+    pub fn right(&self) -> f64 {
+        self.x + self.width
+    }
+
+    pub fn bottom(&self) -> f64 {
+        self.y + self.height
+    }
+
+    pub fn contains(&self, x: f64, y: f64) -> bool {
+        x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
+    }
+
+    /// The box holding both.
+    pub fn union(&self, other: &Region) -> Region {
+        let (x, y) = (self.x.min(other.x), self.y.min(other.y));
+        Region::new(x, y, self.right().max(other.right()) - x, self.bottom().max(other.bottom()) - y)
+    }
+}
+
+/// One of a held selection's grips: a corner, an edge's middle, or the
+/// inside, which moves the whole box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Handle {
+    NorthWest,
+    North,
+    NorthEast,
+    East,
+    SouthEast,
+    South,
+    SouthWest,
+    West,
+    Inside,
+}
+
+impl Handle {
+    pub const GRIPS: [Handle; 8] =
+        [Handle::NorthWest, Handle::North, Handle::NorthEast, Handle::East, Handle::SouthEast, Handle::South, Handle::SouthWest, Handle::West];
+
+    /// Which edges it moves: (left, top, right, bottom).
+    fn edges(self) -> (bool, bool, bool, bool) {
+        match self {
+            Handle::NorthWest => (true, true, false, false),
+            Handle::North => (false, true, false, false),
+            Handle::NorthEast => (false, true, true, false),
+            Handle::East => (false, false, true, false),
+            Handle::SouthEast => (false, false, true, true),
+            Handle::South => (false, false, false, true),
+            Handle::SouthWest => (true, false, false, true),
+            Handle::West => (true, false, false, false),
+            Handle::Inside => (true, true, true, true),
+        }
+    }
+
+    /// The grip's centre on `r`.
+    pub fn anchor(self, r: &Region) -> (f64, f64) {
+        let (cx, cy) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+        match self {
+            Handle::NorthWest => (r.x, r.y),
+            Handle::North => (cx, r.y),
+            Handle::NorthEast => (r.right(), r.y),
+            Handle::East => (r.right(), cy),
+            Handle::SouthEast => (r.right(), r.bottom()),
+            Handle::South => (cx, r.bottom()),
+            Handle::SouthWest => (r.x, r.bottom()),
+            Handle::West => (r.x, cy),
+            Handle::Inside => (cx, cy),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Handle::NorthWest => "nw",
+            Handle::North => "n",
+            Handle::NorthEast => "ne",
+            Handle::East => "e",
+            Handle::SouthEast => "se",
+            Handle::South => "s",
+            Handle::SouthWest => "sw",
+            Handle::West => "w",
+            Handle::Inside => "inside",
+        }
+    }
+}
+
+/// The grip under a point: a grip whose square of `reach` on a side holds
+/// it, the nearest when two overlap on a small box, then the inside.
+pub fn handle_at(r: &Region, x: f64, y: f64, reach: f64) -> Option<Handle> {
+    let half = reach / 2.0;
+    let grip = Handle::GRIPS
+        .into_iter()
+        .map(|h| (h, h.anchor(r)))
+        .filter(|(_, (ax, ay))| (x - ax).abs() <= half && (y - ay).abs() <= half)
+        .min_by(|a, b| {
+            let d = |(ax, ay): (f64, f64)| (x - ax).powi(2) + (y - ay).powi(2);
+            d(a.1).total_cmp(&d(b.1))
+        })
+        .map(|(h, _)| h);
+    grip.or_else(|| r.contains(x, y).then_some(Handle::Inside))
+}
+
+/// `from` with `handle` dragged by (dx, dy), kept inside `bounds` and at
+/// least `min` on a side. An edge dragged past the one across from it
+/// turns the box over rather than stopping; a move slides the whole box
+/// back inside instead of squashing it.
+pub fn drag(from: &Region, handle: Handle, dx: f64, dy: f64, bounds: &Region, min: f64) -> Region {
+    if handle == Handle::Inside {
+        let x = (from.x + dx).min(bounds.right() - from.width).max(bounds.x);
+        let y = (from.y + dy).min(bounds.bottom() - from.height).max(bounds.y);
+        return Region::new(x, y, from.width.min(bounds.width), from.height.min(bounds.height));
+    }
+    let (l, t, r, b) = handle.edges();
+    let clamp_x = |v: f64| v.clamp(bounds.x, bounds.right());
+    let clamp_y = |v: f64| v.clamp(bounds.y, bounds.bottom());
+    let x0 = clamp_x(from.x + if l { dx } else { 0.0 });
+    let x1 = clamp_x(from.right() + if r { dx } else { 0.0 });
+    let y0 = clamp_y(from.y + if t { dy } else { 0.0 });
+    let y1 = clamp_y(from.bottom() + if b { dy } else { 0.0 });
+    let (mut x0, mut x1) = (x0.min(x1), x0.max(x1));
+    let (mut y0, mut y1) = (y0.min(y1), y0.max(y1));
+    if x1 - x0 < min {
+        if x0 + min <= bounds.right() { x1 = x0 + min } else { x0 = x1 - min }
+    }
+    if y1 - y0 < min {
+        if y0 + min <= bounds.bottom() { y1 = y0 + min } else { y0 = y1 - min }
+    }
+    Region::new(x0, y0, x1 - x0, y1 - y0)
+}
+
+/// The box two corners span.
+pub fn span(ax: f64, ay: f64, bx: f64, by: f64) -> Region {
+    Region::new(ax.min(bx), ay.min(by), (ax - bx).abs(), (ay - by).abs())
+}
+
+/// A press that travelled no further than this before its release is a
+/// click, not a drag.
+pub const CLICK_SLOP: f64 = 4.0;
+
+pub fn is_drag(ax: f64, ay: f64, bx: f64, by: f64) -> bool {
+    (ax - bx).abs() > CLICK_SLOP || (ay - by).abs() > CLICK_SLOP
+}
+
+/// One wheel notch along a list `len` long from `at`, `delta` positive
+/// going deeper: the first notch lands on the top, and the ends hold.
+pub fn walk(len: usize, at: Option<usize>, delta: i32) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    match at {
+        None => Some(if delta >= 0 { 0 } else { len - 1 }),
+        Some(i) => Some((i as i64 + delta as i64).clamp(0, len as i64 - 1) as usize),
+    }
+}
+
 /// The "X,Y WxH" geometry a region/window recording already resolved, back into
 /// the region `webcam_geometry` needs: `parse_geometry`'s own shape, minus the
 /// round trip through a string.
@@ -883,6 +1042,78 @@ mod tests {
     fn webcam_map_poll_stops_once_the_reap_bound_is_hit_with_nothing_found() {
         assert_eq!(poll(false, 199, true), "wait");
         assert_eq!(poll(false, 200, true), "stop");
+    }
+
+    fn screen() -> Region {
+        region(0.0, 0.0, 1920.0, 1080.0)
+    }
+
+    #[test]
+    fn a_grip_wins_over_the_inside_and_the_inside_over_nothing() {
+        let r = region(100.0, 100.0, 400.0, 300.0);
+        assert_eq!(handle_at(&r, 102.0, 98.0, 12.0), Some(Handle::NorthWest));
+        assert_eq!(handle_at(&r, 300.0, 400.0, 12.0), Some(Handle::South));
+        assert_eq!(handle_at(&r, 505.0, 250.0, 12.0), Some(Handle::East));
+        assert_eq!(handle_at(&r, 300.0, 250.0, 12.0), Some(Handle::Inside));
+        assert_eq!(handle_at(&r, 50.0, 50.0, 12.0), None);
+    }
+
+    #[test]
+    fn on_a_tiny_box_the_nearest_grip_wins() {
+        let r = region(100.0, 100.0, 6.0, 6.0);
+        assert_eq!(handle_at(&r, 107.0, 107.0, 12.0), Some(Handle::SouthEast));
+        assert_eq!(handle_at(&r, 99.0, 99.0, 12.0), Some(Handle::NorthWest));
+    }
+
+    #[test]
+    fn a_corner_drag_moves_its_two_edges_only() {
+        let r = region(100.0, 100.0, 400.0, 300.0);
+        assert_eq!(drag(&r, Handle::SouthEast, 50.0, -20.0, &screen(), 1.0), region(100.0, 100.0, 450.0, 280.0));
+        assert_eq!(drag(&r, Handle::North, 30.0, 40.0, &screen(), 1.0), region(100.0, 140.0, 400.0, 260.0));
+    }
+
+    #[test]
+    fn an_edge_dragged_past_its_opposite_turns_the_box_over() {
+        let r = region(100.0, 100.0, 400.0, 300.0);
+        assert_eq!(drag(&r, Handle::West, 500.0, 0.0, &screen(), 1.0), region(500.0, 100.0, 100.0, 300.0));
+    }
+
+    #[test]
+    fn a_resize_stops_at_the_outputs_and_keeps_its_minimum() {
+        let r = region(100.0, 100.0, 400.0, 300.0);
+        assert_eq!(drag(&r, Handle::NorthWest, -500.0, -500.0, &screen(), 1.0), region(0.0, 0.0, 500.0, 400.0));
+        assert_eq!(drag(&r, Handle::East, -400.0, 0.0, &screen(), 8.0), region(100.0, 100.0, 8.0, 300.0));
+        let edge = region(1900.0, 100.0, 20.0, 20.0);
+        assert_eq!(drag(&edge, Handle::West, 20.0, 0.0, &screen(), 8.0), region(1912.0, 100.0, 8.0, 20.0));
+    }
+
+    #[test]
+    fn a_move_slides_back_inside_without_squashing() {
+        let r = region(100.0, 100.0, 400.0, 300.0);
+        assert_eq!(drag(&r, Handle::Inside, 2000.0, -500.0, &screen(), 1.0), region(1520.0, 0.0, 400.0, 300.0));
+        assert_eq!(drag(&r, Handle::Inside, 10.0, 10.0, &screen(), 1.0), region(110.0, 110.0, 400.0, 300.0));
+    }
+
+    #[test]
+    fn the_bounds_span_every_output() {
+        let both = region(0.0, 0.0, 1920.0, 1080.0).union(&region(1920.0, -200.0, 1280.0, 1024.0));
+        assert_eq!(both, region(0.0, -200.0, 3200.0, 1280.0));
+    }
+
+    #[test]
+    fn a_click_stays_inside_the_slop() {
+        assert!(!is_drag(10.0, 10.0, 14.0, 6.0));
+        assert!(is_drag(10.0, 10.0, 15.0, 10.0));
+        assert_eq!(span(50.0, 60.0, 10.0, 20.0), region(10.0, 20.0, 40.0, 40.0));
+    }
+
+    #[test]
+    fn the_wheel_walk_starts_on_top_and_holds_at_both_ends() {
+        assert_eq!(walk(3, None, 1), Some(0));
+        assert_eq!(walk(3, Some(0), 1), Some(1));
+        assert_eq!(walk(3, Some(2), 1), Some(2));
+        assert_eq!(walk(3, Some(0), -1), Some(0));
+        assert_eq!(walk(0, None, 1), None);
     }
 
     #[test]

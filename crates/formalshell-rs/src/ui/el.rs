@@ -213,12 +213,15 @@ pub enum Kind {
     Text { text: String, font: Font, ink: Ink, elide: bool },
     Icon { name: String, size: Type, ink: Ink },
     Cell { state: CellState, interactive: bool, child: Box<El> },
-    Button { variant: Variant, text: String, icon: String, enabled: bool, square: bool },
+    /// `menu`: a chevron after the content, for a button that opens a list.
+    Button { variant: Variant, text: String, icon: String, enabled: bool, square: bool, menu: bool },
     Switch { checked: bool, enabled: bool },
     Track { value: f64, notch: Option<f64>, interactive: bool },
     /// `wrap`: rows of equal buttons when every whole label cannot fit one.
     Group { options: Vec<Opt>, index: usize, exclusive: bool, cursor_index: usize, wrap: bool, squares: bool },
-    Segmented { options: Vec<String>, index: usize },
+    /// `icons`, when given, one per option, drawn before its label (an empty
+    /// label leaves a square segment); `tips` one per option for its hit.
+    Segmented { options: Vec<String>, index: usize, icons: Vec<String>, tips: Vec<String> },
     /// `caret`: the caret and the selection's other end as char counts
     /// into `text`; none puts the caret at its end.
     Input { text: String, placeholder: String, focused: bool, error: Option<String>, caret: Option<(usize, usize)> },

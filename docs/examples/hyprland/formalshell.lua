@@ -714,11 +714,9 @@ fs_bind("ALT + SHIFT + Tab", "switcher prev", { repeating = true })
 fs_bind("ALT + Alt_L", "switcher commit", { release = true, transparent = true })
 fs_bind("ALT + Alt_R", "switcher commit", { release = true, transparent = true })
 
--- `screenshot pick` is the route with the toolbar, keyboard window selection
--- and the hand-off to recording. `screenshot region` is the plain slurp path
--- and looks identical from the outside, which is how it gets bound here by
--- mistake (ScreenshotIpc.qml's header).
-fs_bind("Print", "screenshot pick smart default")
+fs_bind("Print", 'screenshot open ""')
+fs_bind("SHIFT + Print", "screenshot full")
+fs_bind("SUPER + SHIFT + S", 'screenshot annotate ""')
 fs_bind("SUPER + CTRL + Print", "capture text")
 fs_bind("ALT + Print", "record toggle screen none")
 

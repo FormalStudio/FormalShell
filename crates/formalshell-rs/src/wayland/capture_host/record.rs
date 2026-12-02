@@ -277,8 +277,8 @@ pub fn gif(app: &mut App, path: &str) -> Result<String, String> {
     Ok(out)
 }
 
-/// RECORDING SAVED's PLAY action: recording.player, the same env and sh
-/// handoff the screenshot editor takes.
+/// RECORDING SAVED's PLAY action: recording.player through sh, the path
+/// in its env.
 pub fn play(app: &mut App, path: &str) -> Result<(), String> {
     if path.is_empty() {
         return Err("no path".into());

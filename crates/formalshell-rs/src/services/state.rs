@@ -131,6 +131,8 @@ keys! {
     lights: Option<lights::Record> => Lights,
     hdr: Option<hdr::Wants> => Hdr,
     sidebar_collapsed: bool => SidebarCollapsed,
+    /// The capture overlay's toggles (`services::capture::Prefs`).
+    capture: Option<super::capture::Prefs> => Capture,
     /// The apps kept in the dock, desktop ids in dock order.
     dock_pins: Vec<String> => DockPins,
     /// Upper-case addresses.
@@ -161,7 +163,7 @@ macro_rules! whole {
     };
 }
 
-whole!(String, bool, i64, Value, Mode, overnight::Record, lights::Record);
+whole!(String, bool, i64, Value, Mode, overnight::Record, lights::Record, super::capture::Prefs);
 
 impl<T: DeserializeOwned> Lenient for Vec<T> {
     fn read(value: Value) -> Option<Self> {
@@ -526,6 +528,12 @@ mod tests {
     "batteryShowPercent": false,
     "calendarBirthYear": 1990,
     "calendarLifeExpectancy": 80,
+    "capture": {
+        "annotate": true,
+        "audio": "desktop",
+        "pointer": false,
+        "timer": 3
+    },
     "clockFormat": "h:mm AP",
     "dnd": true,
     "dockPins": [
@@ -628,6 +636,7 @@ mod tests {
     "batteryShowPercent": null,
     "calendarBirthYear": 0,
     "calendarLifeExpectancy": 0,
+    "capture": null,
     "clockFormat": "",
     "dnd": false,
     "dockPins": [],

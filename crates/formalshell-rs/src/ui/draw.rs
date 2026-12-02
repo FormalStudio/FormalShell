@@ -297,11 +297,12 @@ fn measure_now(cx: &mut Cx, el: &El, avail: f64) -> (f64, f64) {
             let h = if state.card || state.group || state.glyph || state.hero { ch + pad_y * 2.0 } else { across(cx, state.chip, ch) };
             (cw + pad_x * 2.0, h)
         }
-        Kind::Button { text, icon, square, .. } => {
+        Kind::Button { text, icon, square, menu, .. } => {
             if *square {
                 (s.control_height, s.control_height)
             } else {
-                (button_metrics(cx, text, icon, s.control_padding_x).0, s.control_height)
+                let chevron = if *menu { s.xs + px(cx, Type::Caption) as f64 } else { 0.0 };
+                (button_metrics(cx, text, icon, s.control_padding_x).0 + chevron, s.control_height)
             }
         }
         Kind::Switch { .. } => (switch_track(cx.theme).0, s.control_height),
@@ -315,8 +316,8 @@ fn measure_now(cx: &mut Cx, el: &El, avail: f64) -> (f64, f64) {
             let rows = if *wrap { group_grid(widest, options.len(), inner, s.xs).0 } else { 1 };
             (widest * options.len() as f64 + s.xs * (options.len() + 1) as f64, s.control_height * rows as f64 + s.xs * (rows + 1) as f64)
         }
-        Kind::Segmented { options, .. } => {
-            let seg = segment_width(cx, options);
+        Kind::Segmented { options, icons, .. } => {
+            let seg = segment_width(cx, options, icons);
             (seg * options.len() as f64 + s.xxs * 2.0, s.control_height)
         }
         Kind::Edit { size, .. } => (inner, shape(cx, "Ag", &Font { size: *size, weight: Weight::Normal, mono: false }).line_height() as f64),
@@ -362,30 +363,33 @@ fn edge_width(cx: &Cx) -> f64 {
     cx.theme.box_style(Role::Separator, None).edge.map_or(0.0, |l| l.width)
 }
 
-fn segment_width(cx: &mut Cx, options: &[String]) -> f64 {
-    let pad = cx.theme.space.control_padding_x;
-    let widest = options
-        .iter()
-        .map(|o| shape(cx, o, &Font { size: Type::Body, weight: Weight::Bold, mono: false }).width as f64)
-        .fold(0.0, f64::max);
-    widest.ceil() + pad * 2.0
+/// One segment's own width: its label and icon inside the control
+/// padding, or, an icon alone, a square as tall as the chip.
+fn segment_own(cx: &mut Cx, label: &str, icon: &str) -> f64 {
+    let s = cx.theme.space;
+    if label.is_empty() && !icon.is_empty() {
+        return s.control_height - s.xxs * 2.0;
+    }
+    let text = shape(cx, label, &Font { size: Type::Body, weight: Weight::Bold, mono: false }).width as f64;
+    let glyph = if icon.is_empty() { 0.0 } else { cx.theme.font_size.body + if label.is_empty() { 0.0 } else { s.icon_gap } };
+    (text + glyph).ceil() + s.control_padding_x * 2.0
+}
+
+fn segment_width(cx: &mut Cx, options: &[String], icons: &[String]) -> f64 {
+    (0..options.len()).map(|i| segment_own(cx, &options[i], icons.get(i).map_or("", String::as_str))).fold(0.0, f64::max)
 }
 
 /// Each segment's offset and width across `width`: equal while the widest
 /// label fits an equal share, otherwise each as wide as its own label with
 /// the slack shared out, so a long label does not push the row past its
 /// parent.
-fn segment_spans(cx: &mut Cx, options: &[String], width: f64) -> Vec<(f64, f64)> {
+fn segment_spans(cx: &mut Cx, options: &[String], icons: &[String], width: f64) -> Vec<(f64, f64)> {
     let n = options.len().max(1) as f64;
     let equal = width / n;
-    if equal >= segment_width(cx, options) {
+    if equal >= segment_width(cx, options, icons) {
         return (0..options.len()).map(|i| (equal * i as f64, equal)).collect();
     }
-    let pad = cx.theme.space.control_padding_x;
-    let own: Vec<f64> = options
-        .iter()
-        .map(|o| shape(cx, o, &Font { size: Type::Body, weight: Weight::Bold, mono: false }).width as f64 + pad * 2.0)
-        .collect();
+    let own: Vec<f64> = (0..options.len()).map(|i| segment_own(cx, &options[i], icons.get(i).map_or("", String::as_str))).collect();
     let slack = ((width - own.iter().sum::<f64>()) / n).max(0.0);
     let mut x = 0.0;
     own.iter()
@@ -797,8 +801,8 @@ fn paint_body(cx: &mut Cx, el: &El, rect: Rect, path: &str) {
         }
         Kind::Marquee { text, ink, .. } => marquee(cx, inner, text, *ink, path),
         Kind::Cell { state, interactive, child } => cell(cx, el, inner, *state, *interactive, child, path, stop_key),
-        Kind::Button { variant, text, icon, enabled, square } => {
-            button(cx, el, inner, *variant, text, icon, *enabled, *square, path, None, stop_key, None)
+        Kind::Button { variant, text, icon, enabled, square, menu } => {
+            button(cx, el, inner, *variant, (text, icon, *menu), *enabled, *square, path, None, stop_key, None)
         }
         Kind::Switch { checked, enabled } => switch(cx, el, inner, *checked, *enabled, path, stop_key),
         Kind::Track { value, notch, interactive } => track(cx, el, inner, *value, *notch, *interactive, path, stop_key),
@@ -806,7 +810,7 @@ fn paint_body(cx: &mut Cx, el: &El, rect: Rect, path: &str) {
         Kind::Group { options, index, exclusive, cursor_index, wrap, .. } => {
             group(cx, el, inner, options, *index, *exclusive, *cursor_index, *wrap, path, stop_key)
         }
-        Kind::Segmented { options, index } => segmented(cx, el, inner, options, *index, path, stop_key),
+        Kind::Segmented { options, index, icons, tips } => segmented(cx, el, inner, (options, icons, tips), *index, path, stop_key),
         Kind::Input { text, placeholder, focused, error, caret } => {
             let end = text.chars().count();
             let caret = focused.then(|| caret.unwrap_or((end, end)));
@@ -1048,8 +1052,7 @@ fn button(
     el: &El,
     r: Rect,
     variant: Variant,
-    text: &str,
-    icon_name: &str,
+    (text, icon_name, menu): (&str, &str, bool),
     enabled: bool,
     square: bool,
     path: &str,
@@ -1092,14 +1095,17 @@ fn button(
     let (_, label, glyph) = button_metrics(cx, text, icon_name, pad_x);
     // A label wider than the button it sits in (a group divides its trough
     // evenly) is cut rather than spilling out.
-    let budget = (r.width() - pad_x * 2.0 - glyph.as_ref().map_or(0.0, |_| body + if label.is_some() { s.icon_gap } else { 0.0 })).max(0.0);
+    let chevron = menu.then(|| icon(cx, "chevron-down", Type::Caption));
+    let chevron_w = chevron.as_ref().map_or(0.0, |c| s.xs + c.width as f64);
+    let budget = (r.width() - pad_x * 2.0 - chevron_w - glyph.as_ref().map_or(0.0, |_| body + if label.is_some() { s.icon_gap } else { 0.0 })).max(0.0);
     let label = match label {
         Some(l) if square => Some(l),
         Some(l) if l.width as f64 > budget + 0.5 => Some(elided(cx, text, &Font { size: Type::Body, weight: Weight::Bold, mono: false }, budget)),
         other => other,
     };
     let content = label.as_ref().map_or(0.0, |l| l.width as f64)
-        + glyph.as_ref().map_or(0.0, |_| body + if label.is_some() { s.icon_gap } else { 0.0 });
+        + glyph.as_ref().map_or(0.0, |_| body + if label.is_some() { s.icon_gap } else { 0.0 })
+        + chevron_w;
     let ink = cx.a(ink);
     let alpha = cx.alpha;
     let mut x = (r.x0 + (r.width() - content) / 2.0).round();
@@ -1113,6 +1119,11 @@ fn button(
     }
     if let Some(l) = &label {
         p.text(l, (x as i32, (mid - l.line_height() as f64 / 2.0).round() as i32), ink, &[]);
+        x += l.width as f64;
+    }
+    if let Some(c) = &chevron {
+        let dim = ink.with_alpha(ink.a * 0.7);
+        p.text(c, ((x + s.xs).round() as i32, (mid - c.line_height() as f64 / 2.0).round() as i32), dim, &[]);
     }
     let last = p.last();
     p.finish();
@@ -1279,9 +1290,9 @@ fn group(cx: &mut Cx, el: &El, r: Rect, options: &[super::el::Opt], index: usize
             Variant::Ghost
         };
         let b = Rect::new(x, y, x + bw, y + bh);
-        let child = El::new(Kind::Button { variant, text: o.label.clone(), icon: o.icon.clone(), enabled: o.enabled, square: false });
+        let child = El::new(Kind::Button { variant, text: o.label.clone(), icon: o.icon.clone(), enabled: o.enabled, square: false, menu: false });
         let child = El { on: el.on.clone(), ..child };
-        button(cx, &child, b, variant, &o.label, &o.icon, o.enabled, false, &format!("{path}/{i}"), Some(radius), stop.clone(), Some((i, on && i == cursor_index)));
+        button(cx, &child, b, variant, (&o.label, &o.icon, false), o.enabled, false, &format!("{path}/{i}"), Some(radius), stop.clone(), Some((i, on && i == cursor_index)));
     }
 }
 
@@ -1307,9 +1318,9 @@ fn squares(cx: &mut Cx, el: &El, r: Rect, options: &[super::el::Opt], index: usi
         cx.done(last);
         // The button carries the hover and the hit; the glyph is drawn here,
         // larger than a button's and in the chip's own ink.
-        let child = El::new(Kind::Button { variant: Variant::Ghost, text: o.label.clone(), icon: String::new(), enabled: o.enabled, square: false });
+        let child = El::new(Kind::Button { variant: Variant::Ghost, text: o.label.clone(), icon: String::new(), enabled: o.enabled, square: false, menu: false });
         let child = El { on: el.on.clone(), ..child };
-        button(cx, &child, b, Variant::Ghost, &o.label, "", o.enabled, false, &format!("{path}/{i}"), Some(radius), stop.clone(), Some((i, false)));
+        button(cx, &child, b, Variant::Ghost, (&o.label, "", false), o.enabled, false, &format!("{path}/{i}"), Some(radius), stop.clone(), Some((i, false)));
         if !o.icon.is_empty() {
             let g = icon(cx, &o.icon, Type::Heading);
             let ink = chip.ink.with_alpha(chip.ink.a * alpha);
@@ -1325,7 +1336,7 @@ fn squares(cx: &mut Cx, el: &El, r: Rect, options: &[super::el::Opt], index: usi
 }
 
 #[allow(clippy::too_many_arguments)]
-fn segmented(cx: &mut Cx, el: &El, r: Rect, options: &[String], index: usize, path: &str, stop: Option<On>) {
+fn segmented(cx: &mut Cx, el: &El, r: Rect, (options, icons, tips): (&[String], &[String], &[String]), index: usize, path: &str, stop: Option<On>) {
     let t = cx.theme;
     let s = t.space.clone();
     let (_, ring) = cx.cursor(stop.as_deref());
@@ -1336,7 +1347,7 @@ fn segmented(cx: &mut Cx, el: &El, r: Rect, options: &[String], index: usize, pa
     let ri = irect(r);
     let tr_radius = t.box_radius(&trough, ri.h as f64);
     let radius = t.radii.sm.max(tr_radius - s.xxs);
-    let spans = segment_spans(cx, options, r.width() - s.xxs * 2.0);
+    let spans = segment_spans(cx, options, icons, r.width() - s.xxs * 2.0);
     let (at, cw) = spans.get(index).copied().unwrap_or((0.0, 0.0));
     let x = cx.tween(&format!("{path}.chip"), s.xxs + at, Clock::SpatialFast);
     let chip_w = cx.tween(&format!("{path}.chipw"), cw, Clock::SpatialFast);
@@ -1349,8 +1360,9 @@ fn segmented(cx: &mut Cx, el: &El, r: Rect, options: &[String], index: usize, pa
         let pressed = cx.pressed(&sp);
         let ink = cx.color(&format!("{sp}.ink"), if i == index || hovered { fg } else { muted });
         let wash = cx.tween(&format!("{sp}.wash"), if i != index && (hovered || pressed) { 1.0 } else { 0.0 }, Clock::Effects) as f32;
-        let shaped = shape(cx, o, &Font { size: Type::Body, weight: Weight::Bold, mono: false });
-        labels.push((shaped, ink, wash, if pressed { press_wash } else { hover_wash }));
+        let shaped = (!o.is_empty()).then(|| shape(cx, o, &Font { size: Type::Body, weight: Weight::Bold, mono: false }));
+        let glyph = icons.get(i).filter(|g| !g.is_empty()).map(|g| icon(cx, g, Type::Body));
+        labels.push((shaped, glyph, ink, wash, if pressed { press_wash } else { hover_wash }));
     }
     let alpha = cx.alpha;
     let mut p = cx.painter(path);
@@ -1359,22 +1371,32 @@ fn segmented(cx: &mut Cx, el: &El, r: Rect, options: &[String], index: usize, pa
     if !options.is_empty() {
         boxes::paint(&mut p, cr, &chip, radius, alpha, 0.0);
     }
-    for (i, (l, ink, wash, wc)) in labels.iter().enumerate() {
+    let body = t.font_size.body;
+    for (i, (l, g, ink, wash, wc)) in labels.iter().enumerate() {
         let (at, sw) = spans[i];
         let sr = IRect::new((r.x0 + s.xxs + at).round() as i32, cr.y, sw.round() as i32, cr.h);
         if *wash > 0.0 {
             p.rect(sr, wc.with_alpha(wc.a * wash * alpha), radius as f32);
         }
-        let lx = sr.x + (sr.w - l.width) / 2;
-        let ly = sr.y + (sr.h - l.line_height()) / 2;
-        p.text(l, (lx, ly), ink.with_alpha(ink.a * alpha), &[]);
+        let ink = ink.with_alpha(ink.a * alpha);
+        let content = l.as_ref().map_or(0.0, |l| l.width as f64) + g.as_ref().map_or(0.0, |_| body + if l.is_some() { s.icon_gap } else { 0.0 });
+        let mut x = sr.x as f64 + (sr.w as f64 - content) / 2.0;
+        if let Some(g) = g {
+            let gx = (x + (body - g.width as f64) / 2.0).round() as i32;
+            p.text(g, (gx, sr.y + (sr.h - g.line_height()) / 2), ink, &[]);
+            x += body + s.icon_gap;
+        }
+        if let Some(l) = l {
+            p.text(l, (x.round() as i32, sr.y + (sr.h - l.line_height()) / 2), ink, &[]);
+        }
     }
     let last = p.last();
     p.finish();
     cx.done(last);
     for (i, (at, sw)) in spans.iter().enumerate() {
         let sr = IRect::new((r.x0 + s.xxs + at).round() as i32, cr.y, sw.round() as i32, cr.h);
-        cx.hit(Hit { rect: sr, path: format!("{path}/{i}"), on: el.on.clone(), tip: None, stop: stop.clone(), what: HitWhat::Pick(i) });
+        let tip = tips.get(i).filter(|t| !t.is_empty()).cloned();
+        cx.hit(Hit { rect: sr, path: format!("{path}/{i}"), on: el.on.clone(), tip, stop: stop.clone(), what: HitWhat::Pick(i) });
     }
 }
 

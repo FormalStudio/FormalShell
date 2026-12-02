@@ -159,8 +159,8 @@ The other windows are one module each under `src/wayland/`:
 | `screensaver.rs` | the screensaver overlay and the controller deciding when it shows |
 | `caffeinate.rs` | the idle inhibitor surface and the ext-idle-notify listener |
 | `hotcorners.rs` | the hot corner squares |
-| `picker.rs` | the capture region picker, one overlay per output |
-| `capture_host.rs` | the screenshot, capture and record family that drives the picker |
+| `region.rs` | the capture overlay, one surface per output, and a timed capture's countdown |
+| `capture_host.rs` | the screenshot, capture and record family that drives the overlay |
 | `switcher.rs`, `preview.rs`, `capture.rs` | the Alt+Tab switcher, the Spaces preview, and their window thumbnails over ext-image-copy-capture-v1 |
 | `console.rs` | the quake console's park and recall |
 | `atlas.rs` | the radio atlas window |
@@ -488,9 +488,9 @@ built-in effects when it is not. The overlay fades through
 ### Capture
 
 `wayland/capture_host.rs` makes every decision for screenshot, capture and
-record on the UI thread, next to the region picker it drives
+record on the UI thread, next to the capture overlay it drives
 (`wayland/region.rs`, drawing `surfaces/capture/`). The children (slurp,
-grim, tesseract, wf-recorder, ffmpeg, the editor) run in `services::capture`
+grim, tesseract, wf-recorder, ffmpeg, the player) run in `services::capture`
 and report their pid on start and their answer on exit; a shot's crop and a
 notification's picture run on its pool. The family's notification actions
 are `services::notifications` local actions like any other. `services::recording` is the slice the bar's

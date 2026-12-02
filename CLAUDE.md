@@ -453,11 +453,23 @@ committed outputs as JSON, which `dev/remote.sh`, `dev/vm.sh` and
   mapped, the real ext-idle-notify monitor staying non-idle three screensaver
   timeouts in, and after `caffeinate disable` the surface gone and the same
   timeout firing the screensaver on its own.
-- `capture.sh` `--capture`: the shell's own region picker (smart pick, tab
-  cycling, commit) measured against the compositor's output, the toolbar's
-  record commit, and the cancel path.
-- `capture_edit.sh` `--capture-edit`: the SAVED notification's EDIT action
-  reaching a real editor with the capture's own path on argv.
+- `capture.sh` `--capture`: the capture overlay
+  (`docs/superpowers/specs/2026-12-02-capture.md`) on a real pointer and
+  real keys over two foot windows, opened as the Print bind does: a drag
+  from the bar's corner saving a file of its size at the output's scale
+  with the pixels a frame taken before showed there, a click on a window
+  its box, a click where no window is the whole output, the wheel walking
+  the windows top first and holding at the end under the stale audit, the
+  1, 2 and 3 keys and a click on a segment narrowing the scope, a parked
+  pointer's tooltip layer, Escape closing the Timer menu before the
+  overlay, a right click cancelling; Timer at 3 picked off its menu and
+  kept in state.json, the countdown on its own
+  `formalshell:capture-countdown` layer and the live shot clean of it;
+  `screenshot annotate` holding a drag with its handles, resized and moved
+  by drags and taken at its new size by Return; R turning Record on, a
+  click recording the output, and R in the overlay opened again stopping
+  it. The overlay, its tooltip, the open menu, the countdown, the held
+  region and Record on are photographed; ride `--light` for the light ones.
 - `card_corner.sh` `--card-corner`: a card's 1px rim at scale 1.25 (g815's
   panel), `layout: sidebar` on a headless second output made at 1.25 over
   a flat light wallpaper, whose cards' right edge lands on a part pixel,
@@ -1466,8 +1478,10 @@ committed outputs as JSON, which `dev/remote.sh`, `dev/vm.sh` and
   screensaver, read back over `GetActive`. A one-shot `busctl call` on
   `/ScreenSaver` loses its cookie as it exits, and a second client's
   `UnInhibit` releases its own while it is still on the bus.
-- `screenshot.sh` `--screenshot`: the `screenshot` target's region cancel and
-  full-screen routes.
+- `screenshot.sh` `--screenshot`: the `screenshot` target with no pointer:
+  `open ""` mapping the overlay's layer and `cancel` taking it down with no
+  file, then `full` writing the focused output and putting it on the
+  clipboard as `image/png`.
 - `scroll_pacing.sh` `--scroll-pacing`: frame pacing while a scroll moves,
   off the shell's commit log: the wallpaper picker's grid over 120 pictures
   (`menu-content`) and the notification centre over thirty rows (`panel`),

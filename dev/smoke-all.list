@@ -43,7 +43,7 @@
 --zen
 --overview
 --capture
---capture-edit
+--capture --light
 --center
 --chevron
 --chevron-quiet

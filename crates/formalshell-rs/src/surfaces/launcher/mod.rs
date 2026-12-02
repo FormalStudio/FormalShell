@@ -2404,9 +2404,9 @@ mod grab_tests {
     fn a_stale_id_gets_nothing() {
         let mut g = Grab::default();
         let first = g.hold(call("full"));
-        let second = g.hold(call("region"));
+        let second = g.hold(call("open"));
         assert_eq!(g.take(first), None);
-        assert_eq!(g.take(second), Some(call("region")));
+        assert_eq!(g.take(second), Some(call("open")));
         assert_eq!(g.take(second), None);
     }
 

@@ -1,19 +1,30 @@
-//! The region picker's selection model: the candidate
-//! rectangles, the toolbar, the cursor and its moves, and the status the
-//! `screenshot pickerStatus` verb reports. The surface and its drawing are
-//! in `draw`; the freeze, the commit and the teardown are the owner's.
+//! The capture overlay's model: the candidate rectangles, what a click,
+//! a drag, the wheel and the keys select, the toolbar's toggles, the held
+//! selection Annotate keeps up, and the status `screenshot status`
+//! reports. The surface and its drawing are in `draw`; the freeze, the
+//! commit and the teardown are the owner's.
 
 use std::collections::{BTreeMap, HashSet};
 
+use fs_system::capture::{self as model, Handle, Region};
 use serde_json::{Value, json};
 
 use crate::scene::Bitmap;
+use crate::services::capture::Prefs;
 use fs_types::{Rect, Window, WindowId, WorkspaceId};
 
 use crate::services::compositor::Snapshot;
 
-fn rect_json(r: &Rect) -> Value {
+pub fn rect_json(r: &Rect) -> Value {
     json!({"x": fs_js::json_number(r.x), "y": fs_js::json_number(r.y), "width": fs_js::json_number(r.width), "height": fs_js::json_number(r.height)})
+}
+
+pub fn region(r: Rect) -> Region {
+    Region::new(r.x, r.y, r.width, r.height)
+}
+
+pub fn rect(r: Region) -> Rect {
+    Rect::new(r.x, r.y, r.width, r.height)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +34,16 @@ pub enum EntryKind {
     Drag,
 }
 
+impl EntryKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Output => "output",
+            Self::Window => "window",
+            Self::Drag => "region",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     pub kind: EntryKind,
@@ -30,7 +51,14 @@ pub struct Entry {
     pub sublabel: String,
     pub window_id: WindowId,
     pub floating: bool,
+    pub focused: bool,
     pub rect: Option<Rect>,
+}
+
+impl Entry {
+    pub fn region(r: Rect) -> Self {
+        Self { kind: EntryKind::Drag, label: String::new(), sublabel: String::new(), window_id: WindowId::default(), floating: false, focused: false, rect: Some(r) }
+    }
 }
 
 /// A screen: logical position and size.
@@ -40,21 +68,88 @@ pub struct Screen {
     pub rect: Rect,
 }
 
-pub struct Tool {
-    pub action: &'static str,
-    pub mode: &'static str,
-    pub icon: &'static str,
-    pub label: &'static str,
+/// What a click or a drag means: the toolbar's segmented control.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Scope {
+    Screen,
+    #[default]
+    Selection,
+    Window,
 }
 
-pub const TOOLS: [Tool; 6] = [
-    Tool { action: "shot", mode: "fullscreen", icon: "monitor", label: "Screen" },
-    Tool { action: "shot", mode: "windows", icon: "app-window", label: "Window" },
-    Tool { action: "shot", mode: "smart", icon: "crop", label: "Region" },
-    Tool { action: "record", mode: "fullscreen", icon: "monitor", label: "Screen" },
-    Tool { action: "record", mode: "windows", icon: "app-window", label: "Window" },
-    Tool { action: "record", mode: "smart", icon: "crop", label: "Region" },
-];
+impl Scope {
+    pub const ALL: [Scope; 3] = [Scope::Screen, Scope::Selection, Scope::Window];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Screen => "screen",
+            Self::Selection => "selection",
+            Self::Window => "window",
+        }
+    }
+
+    /// An IPC mode: `""` is the fused default.
+    pub fn parse(word: &str) -> Result<Self, String> {
+        match word {
+            "" | "selection" => Ok(Self::Selection),
+            "screen" => Ok(Self::Screen),
+            "window" => Ok(Self::Window),
+            _ => Err(format!("unknown mode \"{word}\" (screen|selection|window)")),
+        }
+    }
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|s| *s == self).unwrap_or(1)
+    }
+}
+
+/// The toolbar's open list, if any.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Menu {
+    #[default]
+    None,
+    Timer,
+    Audio,
+}
+
+impl Menu {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::Timer => "timer",
+            Self::Audio => "audio",
+        }
+    }
+}
+
+pub const TIMERS: [u32; 4] = [0, 3, 5, 10];
+pub const AUDIO: [(&str, &str, &str); 3] = [("none", "volume-x", "Off"), ("desktop", "volume-2", "Desktop"), ("desktopmic", "mic", "Desktop and microphone")];
+
+/// A selection kept up after the pointer let go, with Annotate on: the
+/// editor's place. A region carries handles and moves; a window or an
+/// output stays as it was taken.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Held {
+    pub entry: Entry,
+    /// The handle being dragged, the region it started from and where the
+    /// press went down.
+    pub grab: Option<(Handle, Region, f64, f64)>,
+}
+
+impl Held {
+    pub fn handles(&self) -> bool {
+        self.entry.kind == EntryKind::Drag
+    }
+
+    pub fn rect(&self) -> Rect {
+        self.entry.rect.unwrap_or_default()
+    }
+}
+
+/// How far in a handle catches the pointer, and the smallest a region
+/// resizes to.
+pub const GRIP_REACH: f64 = 8.0;
+pub const MIN_REGION: f64 = 8.0;
 
 /// The candidate sets, rebuilt from the compositor's model on every read
 /// so they never go stale.
@@ -76,6 +171,7 @@ impl Cands {
                 sublabel: String::new(),
                 window_id: WindowId::default(),
                 floating: false,
+                focused: false,
                 rect: Some(s.rect),
             })
             .collect();
@@ -96,7 +192,7 @@ impl Cands {
                 },
                 None => None,
             };
-            let entry = Entry { kind: EntryKind::Window, label, sublabel: w.app_id.clone(), window_id: w.id.clone(), floating: w.is_floating, rect };
+            let entry = Entry { kind: EntryKind::Window, label, sublabel: w.app_id.clone(), window_id: w.id.clone(), floating: w.is_floating, focused: w.is_focused, rect };
             match rect {
                 None => without_rect.push(entry),
                 Some(r) => {
@@ -118,23 +214,49 @@ impl Cands {
         self.outputs.iter().find(|o| o.label == self.focused_output).or(self.outputs.first())
     }
 
+    pub fn output_at(&self, x: f64, y: f64) -> Option<&Entry> {
+        self.outputs.iter().find(|o| o.rect.is_some_and(|r| r.contains(x, y)))
+    }
+
     pub fn output_name_for(&self, r: Rect) -> String {
-        let (cx, cy) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
-        self.outputs.iter().find(|o| o.rect.is_some_and(|o| o.contains(cx, cy))).map(|o| o.label.clone()).unwrap_or_default()
+        self.output_at(r.x + r.width / 2.0, r.y + r.height / 2.0).map(|o| o.label.clone()).unwrap_or_default()
+    }
+
+    /// The windows on the output under a point, top first. The snapshot
+    /// carries no stacking order, so the focused window leads, floating
+    /// windows (which Hyprland keeps over tiles) come next, then the tiles
+    /// in reading order.
+    pub fn stack_at(&self, x: f64, y: f64) -> Vec<Entry> {
+        let Some(out) = self.output_at(x, y).and_then(|o| o.rect) else { return Vec::new() };
+        let mut list: Vec<Entry> = self.with_rect.iter().filter(|e| e.rect.is_some_and(|r| r.intersect(&out).is_some())).cloned().collect();
+        list.sort_by_key(|e| (!e.focused, !e.floating));
+        list
     }
 }
 
 pub struct Picker {
-    pub mode: String,
-    pub action: String,
+    pub scope: Scope,
     pub open: bool,
     /// Output name to its frozen frame.
     pub frames: BTreeMap<String, Option<Bitmap>>,
     pub pending_freezes: usize,
     pub last_freeze_error: String,
+    /// Whether the freeze carries the pointer: a shot taken with the
+    /// Pointer toggle flipped since is photographed live.
+    pub frozen_pointer: bool,
     pub drag: Option<Rect>,
     pub hover: Option<Entry>,
     pub cursor: i32,
+    /// The wheel's place in [`Cands::stack_at`] and where the pointer was
+    /// when it started walking.
+    pub walk: Option<usize>,
+    pub walk_from: (f64, f64),
+    pub held: Option<Held>,
+    pub menu: Menu,
+    pub prefs: Prefs,
+    pub record: bool,
+    /// Seconds left before a timed capture, the selection and its output.
+    pub countdown: Option<(u32, Rect, String)>,
     /// The run a freeze, a settle or a teardown belongs to.
     pub generation: u64,
 }
@@ -142,62 +264,66 @@ pub struct Picker {
 impl Default for Picker {
     fn default() -> Self {
         Self {
-            mode: "smart".into(),
-            action: "shot".into(),
+            scope: Scope::Selection,
             open: false,
             frames: BTreeMap::new(),
             pending_freezes: 0,
             last_freeze_error: String::new(),
+            frozen_pointer: false,
             drag: None,
             hover: None,
             cursor: -1,
+            walk: None,
+            walk_from: (0.0, 0.0),
+            held: None,
+            menu: Menu::None,
+            prefs: Prefs::default(),
+            record: false,
+            countdown: None,
             generation: 0,
         }
     }
 }
 
 impl Picker {
-    pub fn recording(&self) -> bool {
-        self.action == "record"
+    /// Clears every selection for a fresh run or a new scope.
+    pub fn reset(&mut self) {
+        self.drag = None;
+        self.hover = None;
+        self.cursor = -1;
+        self.walk = None;
+        self.held = None;
+        self.menu = Menu::None;
     }
 
-    pub fn tool_index(&self) -> i32 {
-        let mode = if self.mode == "region" { "smart" } else { self.mode.as_str() };
-        TOOLS.iter().position(|t| t.action == self.action && t.mode == mode).map_or(-1, |i| i as i32)
+    pub fn drags(&self) -> bool {
+        self.scope == Scope::Selection
     }
 
+    /// What a pointer can land on.
     pub fn hint_rects(&self, c: &Cands) -> Vec<Entry> {
-        match self.mode.as_str() {
-            "region" => Vec::new(),
-            "windows" => c.with_rect.clone(),
-            "fullscreen" => c.outputs.clone(),
-            _ => c.outputs.iter().chain(&c.with_rect).cloned().collect(),
+        match self.scope {
+            Scope::Window => c.with_rect.clone(),
+            Scope::Screen => c.outputs.clone(),
+            Scope::Selection => c.outputs.iter().chain(&c.with_rect).cloned().collect(),
         }
     }
 
+    /// What Tab walks.
     pub fn selectable(&self, c: &Cands) -> Vec<Entry> {
-        match self.mode.as_str() {
-            "region" => Vec::new(),
-            "fullscreen" => c.outputs.clone(),
-            "windows" => c.with_rect.clone(),
-            _ => c.with_rect.iter().chain(&c.outputs).cloned().collect(),
+        match self.scope {
+            Scope::Screen => c.outputs.clone(),
+            Scope::Window => c.with_rect.clone(),
+            Scope::Selection => c.with_rect.iter().chain(&c.outputs).cloned().collect(),
         }
-    }
-
-    pub fn named_shown(&self, c: &Cands) -> bool {
-        !c.without_rect.is_empty() && (self.mode == "windows" || self.mode == "smart")
     }
 
     pub fn current(&self, c: &Cands) -> Option<Entry> {
+        if let Some(h) = &self.held {
+            return Some(h.entry.clone());
+        }
         if let Some(d) = self.drag {
-            return Some(Entry {
-                kind: EntryKind::Drag,
-                label: String::new(),
-                sublabel: String::new(),
-                window_id: WindowId::default(),
-                floating: false,
-                rect: Some(d),
-            });
+            return Some(Entry::region(d));
         }
         let sel = self.selectable(c);
         if self.cursor >= 0 && (self.cursor as usize) < sel.len() {
@@ -225,6 +351,33 @@ impl Picker {
             }
         }
         best.map(|(_, _, e)| e)
+    }
+
+    /// The pointer moved with no button down: the box under it, unless the
+    /// wheel is walking and the pointer has not left where it started.
+    pub fn track(&mut self, c: &Cands, x: f64, y: f64) {
+        if self.walk.is_some() && !model::is_drag(self.walk_from.0, self.walk_from.1, x, y) {
+            return;
+        }
+        self.walk = None;
+        self.cursor = -1;
+        self.hover = self.resolve_at(c, x, y);
+    }
+
+    /// A wheel notch over the overlay, positive going down the stack.
+    pub fn wheel(&mut self, c: &Cands, x: f64, y: f64, delta: i32) {
+        if self.scope == Scope::Screen || self.held.is_some() {
+            return;
+        }
+        let stack = c.stack_at(x, y);
+        if self.walk.is_none() {
+            self.walk_from = (x, y);
+        }
+        self.walk = model::walk(stack.len(), self.walk, delta);
+        if let Some(i) = self.walk {
+            self.cursor = -1;
+            self.hover = Some(stack[i].clone());
+        }
     }
 
     pub fn move_cursor(&mut self, c: &Cands, delta: i32) {
@@ -280,46 +433,71 @@ impl Picker {
         }
     }
 
-    /// Selects a toolbar cell; the caller has checked the picker is open.
-    pub fn set_tool(&mut self, c: &Cands, index: i32) -> Result<(), String> {
-        if !self.open {
-            return Err("picker not open".into());
+    /// Narrows what a click means, preselecting what the scope has one
+    /// obvious answer for.
+    pub fn set_scope(&mut self, c: &Cands, scope: Scope) {
+        self.scope = scope;
+        self.reset();
+        match scope {
+            Scope::Screen => {
+                let focused = c.focused_output_rect().map(|o| o.label.clone());
+                let at = focused.and_then(|f| self.selectable(c).iter().position(|e| e.label == f));
+                self.cursor = at.map_or(0, |i| i as i32);
+            }
+            Scope::Window if !self.selectable(c).is_empty() => self.cursor = 0,
+            _ => {}
         }
-        if index < 0 || index as usize >= TOOLS.len() {
-            return Err(format!("unknown tool {index}"));
-        }
-        let tool = &TOOLS[index as usize];
-        self.action = tool.action.into();
-        self.mode = tool.mode.into();
-        self.drag = None;
-        self.hover = None;
-        self.cursor = -1;
-        if tool.mode == "fullscreen" {
-            let focused = c.focused_output_rect().map(|o| o.label.clone());
-            let at = focused.and_then(|f| self.selectable(c).iter().position(|e| e.label == f));
-            self.cursor = at.map_or(0, |i| i as i32);
-        } else if tool.mode == "windows" && !self.selectable(c).is_empty() {
-            self.cursor = 0;
-        }
-        Ok(())
     }
 
-    pub fn status(&self, c: &Cands, runtime_dir: &str, screens: usize) -> Value {
+    /// Keeps `entry` up for the editor.
+    pub fn hold(&mut self, entry: Entry) {
+        self.drag = None;
+        self.walk = None;
+        self.held = Some(Held { entry, grab: None });
+    }
+
+    /// A press while a selection is held: true when it caught a handle or
+    /// the inside of a region, which then follows the pointer.
+    pub fn grab(&mut self, x: f64, y: f64) -> bool {
+        let Some(h) = self.held.as_mut().filter(|h| h.handles()) else { return false };
+        let r = region(h.rect());
+        let Some(handle) = model::handle_at(&r, x, y, GRIP_REACH) else { return false };
+        h.grab = Some((handle, r, x, y));
+        true
+    }
+
+    /// The held region under a moving grab, kept on `bounds`.
+    pub fn regrab(&mut self, x: f64, y: f64, bounds: Rect) {
+        let Some(h) = self.held.as_mut() else { return };
+        let Some((handle, from, px, py)) = h.grab else { return };
+        h.entry.rect = Some(rect(model::drag(&from, handle, x - px, y - py, &region(bounds), MIN_REGION)));
+    }
+
+    pub fn status(&self, c: &Cands, screens: usize) -> Value {
         let current = self.current(c);
+        let stage = if self.held.is_some() { "held" } else if self.drag.is_some() { "dragging" } else { "select" };
         json!({
             "open": self.open,
-            "mode": self.mode,
-            "action": self.action,
-            "tool": self.tool_index(),
+            "stage": stage,
+            "scope": self.scope.as_str(),
+            "annotate": self.prefs.annotate,
+            "timer": self.prefs.timer,
+            "pointer": self.prefs.pointer,
+            "audio": self.prefs.audio,
+            "record": self.record,
+            "menu": self.menu.as_str(),
+            "cursor": self.cursor,
+            "walk": self.walk,
+            "selection": current.as_ref().and_then(|e| e.rect).map_or(Value::Null, |r| rect_json(&r)),
+            "selectionLabel": current.as_ref().map(|e| e.label.clone()).unwrap_or_default(),
+            "selectionKind": current.as_ref().map_or("", |e| e.kind.as_str()),
+            "handles": self.held.as_ref().is_some_and(Held::handles),
+            "countdown": self.countdown.as_ref().map(|(s, ..)| *s),
             "drawableWindows": c.with_rect.len(),
             "namedWindows": c.without_rect.len(),
-            "cursor": self.cursor,
-            "selection": current.as_ref().and_then(|e| e.rect).map_or(Value::Null, |r| rect_json(&r)),
-            "selectionLabel": current.map(|e| e.label).unwrap_or_default(),
             "pendingFreezes": self.pending_freezes,
             "frames": self.frames.values().filter(|f| f.is_some()).count(),
             "screens": screens,
-            "runtimeDir": runtime_dir,
             "lastFreezeError": self.last_freeze_error,
         })
     }
@@ -402,20 +580,61 @@ mod tests {
     }
 
     #[test]
-    fn the_smallest_box_wins_under_the_pointer() {
+    fn a_click_on_the_desktop_lands_on_the_output_and_a_window_wins_over_it() {
         let c = cands();
         let p = Picker::default();
         assert_eq!(p.resolve_at(&c, 100.0, 100.0).unwrap().label, "Left");
-        assert_eq!(p.resolve_at(&c, 100.0, 10.0).unwrap().label, "DP-1");
+        assert_eq!(p.resolve_at(&c, 100.0, 10.0).unwrap().kind, EntryKind::Output);
     }
 
     #[test]
-    fn screen_tool_preselects_the_focused_output() {
+    fn each_scope_narrows_what_a_point_resolves_to() {
         let c = cands();
         let mut p = Picker { open: true, ..Default::default() };
-        assert_eq!(p.set_tool(&c, 3), Ok(()));
-        assert_eq!((p.action.as_str(), p.mode.as_str(), p.tool_index(), p.cursor), ("record", "fullscreen", 3, 0));
-        assert_eq!(p.set_tool(&c, 7), Err("unknown tool 7".to_owned()));
+        p.set_scope(&c, Scope::Screen);
+        assert_eq!((p.cursor, p.current(&c).unwrap().label.as_str()), (0, "DP-1"));
+        assert_eq!(p.resolve_at(&c, 100.0, 100.0).unwrap().kind, EntryKind::Output);
+        assert!(!p.drags());
+        p.set_scope(&c, Scope::Window);
+        assert!(p.resolve_at(&c, 100.0, 10.0).is_none());
+        assert!(!p.drags());
+        assert_eq!(Scope::parse("bogus"), Err("unknown mode \"bogus\" (screen|selection|window)".to_owned()));
+    }
+
+    #[test]
+    fn the_wheel_walks_the_stack_top_first_and_stops_at_each_end() {
+        let mut left = win("a", "Left", Some((0, 40, 960, 1040)));
+        left.is_focused = true;
+        let mut float = win("f", "Float", Some((800, 300, 400, 300)));
+        float.is_floating = true;
+        let c = Cands::new(&screens(), &snap(vec![win("b", "Right", Some((960, 40, 960, 1040))), left, float]));
+        let mut p = Picker { open: true, ..Default::default() };
+        let walk = |p: &mut Picker, d| {
+            p.wheel(&c, 500.0, 500.0, d);
+            p.current(&c).unwrap().label
+        };
+        assert_eq!(walk(&mut p, 1), "Left");
+        assert_eq!(walk(&mut p, 1), "Float");
+        assert_eq!(walk(&mut p, 1), "Right");
+        assert_eq!(walk(&mut p, 1), "Right");
+        assert_eq!(walk(&mut p, -1), "Float");
+        p.track(&c, 502.0, 501.0);
+        assert_eq!(p.current(&c).unwrap().label, "Float");
+        p.track(&c, 100.0, 500.0);
+        assert_eq!((p.walk, p.current(&c).unwrap().label.as_str()), (None, "Left"));
+    }
+
+    #[test]
+    fn a_held_region_resizes_by_its_handles_and_a_window_has_none() {
+        let mut p = Picker { open: true, ..Default::default() };
+        p.hold(Entry::region(Rect::new(100.0, 100.0, 200.0, 100.0)));
+        assert!(p.grab(300.0, 200.0));
+        p.regrab(340.0, 260.0, Rect::new(0.0, 0.0, 1920.0, 1080.0));
+        assert_eq!(p.held.as_ref().unwrap().rect(), Rect::new(100.0, 100.0, 240.0, 160.0));
+        assert!(!p.grab(900.0, 900.0));
+        let c = cands();
+        p.hold(c.with_rect[0].clone());
+        assert!(!p.grab(10.0, 50.0));
     }
 
     #[test]

@@ -160,16 +160,36 @@ pub fn token<S: AsRef<str>>(s: &Space, path: &[S]) -> El {
 }
 
 pub fn button(text: impl Into<String>) -> El {
-    El::new(Kind::Button { variant: Variant::Default, text: text.into(), icon: String::new(), enabled: true, square: false })
+    El::new(Kind::Button { variant: Variant::Default, text: text.into(), icon: String::new(), enabled: true, square: false, menu: false })
 }
 
 pub fn icon_text_button(glyph: impl Into<String>, text: impl Into<String>) -> El {
-    El::new(Kind::Button { variant: Variant::Default, text: text.into(), icon: glyph.into(), enabled: true, square: false })
+    El::new(Kind::Button { variant: Variant::Default, text: text.into(), icon: glyph.into(), enabled: true, square: false, menu: false })
 }
 
 /// A ghost button `controlHeight` square.
 pub fn icon_button(glyph: impl Into<String>) -> El {
-    El::new(Kind::Button { variant: Variant::Ghost, text: String::new(), icon: glyph.into(), enabled: true, square: true })
+    El::new(Kind::Button { variant: Variant::Ghost, text: String::new(), icon: glyph.into(), enabled: true, square: true, menu: false })
+}
+
+/// An icon button that stays down while `on`: filled `primary`, the
+/// suggested action's look, so the checked state reads at a glance.
+pub fn icon_toggle(glyph: impl Into<String>, on: bool) -> El {
+    icon_button(glyph).variant(if on { Variant::Default } else { Variant::Ghost })
+}
+
+/// A ghost button carrying an icon, an optional short label (what is
+/// picked) and a chevron, `selected` while its list is open and filled
+/// `primary` while `on`.
+pub fn menu_button(glyph: impl Into<String>, label: impl Into<String>, open: bool, on: bool) -> El {
+    let variant = if open {
+        Variant::Selected
+    } else if on {
+        Variant::Default
+    } else {
+        Variant::Ghost
+    };
+    El::new(Kind::Button { variant, text: label.into(), icon: glyph.into(), enabled: true, square: false, menu: true })
 }
 
 pub fn switch(checked: bool) -> El {
@@ -192,7 +212,18 @@ pub fn group(options: Vec<Opt>, index: usize, exclusive: bool) -> El {
 }
 
 pub fn segmented(options: Vec<String>, index: usize) -> El {
-    El::new(Kind::Segmented { options, index })
+    El::new(Kind::Segmented { options, index, icons: Vec::new(), tips: Vec::new() })
+}
+
+/// A segmented control of icons, one `(icon, tooltip)` per segment, each
+/// segment square.
+pub fn icon_segmented(options: &[(&str, &str)], index: usize) -> El {
+    El::new(Kind::Segmented {
+        options: vec![String::new(); options.len()],
+        index,
+        icons: options.iter().map(|(i, _)| (*i).to_owned()).collect(),
+        tips: options.iter().map(|(_, t)| (*t).to_owned()).collect(),
+    })
 }
 
 pub fn input(text: &str, placeholder: &str, focused: bool, error: Option<&str>) -> El {

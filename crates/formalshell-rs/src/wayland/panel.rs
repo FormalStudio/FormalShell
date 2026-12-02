@@ -308,7 +308,7 @@ impl App {
     pub(super) fn panel_verb(&mut self, verb: panel::Verb) {
         use panel::Verb;
         let done = match &verb {
-            Verb::Screenshot => capture_host::shot_pick(self, "smart", capture_host::Processing::Default).map(drop),
+            Verb::Screenshot => capture_host::open(self, crate::surfaces::capture::picker::Scope::Selection, false).map(drop),
             Verb::Lock => self.lock(),
             Verb::Logout => {
                 self.logout();

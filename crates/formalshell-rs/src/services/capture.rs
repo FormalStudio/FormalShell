@@ -1,5 +1,5 @@
 //! The children the capture family runs (slurp, grim, tesseract, wf-recorder,
-//! ffmpeg, the editor), spawned and read on the service thread. Each one
+//! ffmpeg, the player), spawned and read on the service thread. Each one
 //! reports its pid as it starts and its whole answer as it exits; the UI
 //! thread owns every decision about both, in `wayland::capture_host`. The
 //! pool jobs that read and write files (a shot's crop, a notification's
@@ -16,9 +16,7 @@ use crate::store::Diff;
 /// still waiting for it by this and the run's generation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Job {
-    ShotSlurp,
     ShotGrab,
-    Editor,
     Freeze,
     GrabSlurp,
     Ocr,
@@ -70,9 +68,26 @@ pub enum Event {
 /// What one of the family's notification actions does once picked.
 #[derive(Clone, Debug)]
 pub enum Act {
-    Edit(String),
     Play(String),
     Gif(String),
+}
+
+/// state.json's `capture`: the overlay's toggles as they were last left.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Prefs {
+    pub annotate: bool,
+    /// Seconds, 0 for none.
+    pub timer: u32,
+    pub pointer: bool,
+    /// `none`, `desktop` or `desktopmic`, as `record` takes it.
+    pub audio: String,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self { annotate: false, timer: 0, pointer: false, audio: "none".into() }
+    }
 }
 
 /// Events waiting for the UI thread to act on them, in arrival order.
@@ -150,7 +165,7 @@ pub fn start(ctx: &Ctx, run: Run) {
 async fn child(ctx: Ctx, run: Run) {
     let Run { job, generation, argv, env, tag } = run;
     let started = Cell::new(false);
-    // A recording or an editor runs for as long as the user keeps it.
+    // A recording or a player runs for as long as the user keeps it.
     let done = proc::Run::new(&argv, Duration::MAX)
         .env(env)
         .stderr()
