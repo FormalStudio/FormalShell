@@ -159,7 +159,7 @@ impl State {
         &self.tree.nodes
     }
 
-    /// Steam or Heroic is installed: the games source has rows, a note at
+    /// A store is installed: the games source has rows, a note at
     /// least.
     pub fn games_installed(&self) -> bool {
         self.sources.get(&Provider::Games).is_some_and(|rows| !rows.is_empty())
@@ -594,8 +594,8 @@ impl Scan {
         (rows, fresh, self.exec())
     }
 
-    /// The games route's rows, none while neither Steam nor Heroic is
-    /// installed, less the games a desktop entry already launches.
+    /// The games route's rows, none while no store is installed, less the
+    /// games a desktop entry already launches.
     fn games(&mut self, scale: f64) -> (Vec<Node>, Vec<Icon>, Exec) {
         let homes = fs_menu::providers::Homes { home: crate::paths::home(), data: crate::paths::data(), config: crate::paths::config() };
         let library = fs_menu::providers::read_games(&homes);

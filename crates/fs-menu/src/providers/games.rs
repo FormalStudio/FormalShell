@@ -1,6 +1,6 @@
-//! The games route: what Steam and Heroic have installed, read off their
-//! own files under the native and the Flatpak homes, as app rows that launch
-//! through the store's URL. A game a desktop entry already launches is left
+//! The games route: what Steam, the Epic Games Launcher and Heroic have
+//! installed, read off their own files under the native and the Flatpak
+//! homes, as app rows that launch through the store's URL. A game a desktop entry already launches is left
 //! to that entry's row ([`launched_game`]), which keeps the user's picks of
 //! it and its icon; the apps scan gives such an entry the game's window
 //! class so its launch and its windows are still told.
@@ -17,6 +17,9 @@ pub const GAMES_ROUTE: &str = "games";
 
 const STEAM_FLATPAK: &str = "com.valvesoftware.Steam";
 const HEROIC_FLATPAK: &str = "com.heroicgameslauncher.hgl";
+/// The Epic Games Launcher for Linux's data directory under
+/// `$XDG_DATA_HOME`.
+const EPIC_DIR: &str = "com.epicgames.eglv2";
 
 /// Steam's `StateFlags` bit for an app whose files are all on disk.
 const FULLY_INSTALLED: u64 = 4;
@@ -28,7 +31,7 @@ const TOOLS: [&str; 3] = ["Proton ", "Steam Linux Runtime", "Steamworks Common R
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Game {
     /// Its row's desktop id: `steam_app_<appid>` (the class its window maps
-    /// with), `heroic_<runner>_<app name>`.
+    /// with), `epic_<artifact id>`, `heroic_<runner>_<app name>`.
     pub id: String,
     pub name: String,
     /// The store, as a row's title.
@@ -54,7 +57,7 @@ pub struct Homes {
     pub config: PathBuf,
 }
 
-/// What [`read_games`] found: whether Steam or Heroic is installed at all,
+/// What [`read_games`] found: whether any of the stores is installed at all,
 /// and their games, most recently played first.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GameLibrary {
@@ -291,6 +294,77 @@ fn steam_games(root: &Path, flatpak: bool, seen: &mut HashSet<String>, out: &mut
     }
 }
 
+// The Epic Games Launcher
+
+/// One installed game out of the launcher's `installations.jsonl`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EpicApp {
+    pub namespace: String,
+    pub item_id: String,
+    pub artifact_id: String,
+    pub title: String,
+}
+
+/// The launcher's `installations.jsonl` (a header line, then a record per
+/// line appended on every change, the last per `installationId` standing)
+/// and `cache/prod/catalog-cache.json` for titles: complete installs, DLC
+/// and deleted ones left out, titled by the catalog else the artifact id.
+pub fn epic_installed(journal: &str, catalog: &str) -> Vec<EpicApp> {
+    let catalog: Value = serde_json::from_str(catalog).unwrap_or(Value::Null);
+    let mut order: Vec<String> = Vec::new();
+    let mut last: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
+    for line in journal.lines() {
+        let Ok(record) = serde_json::from_str::<Value>(line) else { continue };
+        let Some(id) = record.get("installationId").and_then(Value::as_str).map(str::to_owned) else { continue };
+        if !last.contains_key(&id) {
+            order.push(id.clone());
+        }
+        last.insert(id, record);
+    }
+    let field = |r: &Value, k: &str| r.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+    order
+        .iter()
+        .filter_map(|id| last.get(id))
+        .filter(|r| r.get("complete").and_then(Value::as_bool) == Some(true))
+        .filter(|r| !r.get("deleted").and_then(Value::as_bool).unwrap_or(false))
+        .filter(|r| field(r, "parentInstallationId").is_empty())
+        .filter_map(|r| {
+            let (namespace, item_id, artifact_id) = (field(r, "namespace"), field(r, "itemId"), field(r, "artifactId"));
+            if namespace.is_empty() || item_id.is_empty() || artifact_id.is_empty() {
+                return None;
+            }
+            let title = catalog
+                .get("items")
+                .and_then(|items| items.get(&item_id))
+                .and_then(|i| i.get("item"))
+                .and_then(|i| i.get("title"))
+                .and_then(Value::as_str)
+                .filter(|t| !t.is_empty())
+                .map_or_else(|| artifact_id.clone(), str::to_owned);
+            Some(EpicApp { namespace, item_id, artifact_id, title })
+        })
+        .collect()
+}
+
+/// The launcher's deep link that launches a game, as its own launch logs
+/// read it (`launch source=deep_link`).
+pub fn epic_url(app: &EpicApp) -> String {
+    let enc = |s: &str| utf8_percent_encode(s, NON_ALPHANUMERIC).to_string();
+    format!("com.epicgames.launcher://apps/{}%3A{}%3A{}?action=launch&silent=true", enc(&app.namespace), enc(&app.item_id), enc(&app.artifact_id))
+}
+
+/// Its pictures are remote URLs only, so a row draws the route's icon.
+fn epic_games(root: &Path, seen: &mut HashSet<String>, out: &mut Vec<Game>) {
+    let read = |rel: &str| std::fs::read_to_string(root.join(rel)).unwrap_or_default();
+    for app in epic_installed(&read("installations.jsonl"), &read("cache/prod/catalog-cache.json")) {
+        let id = format!("epic_{}", app.artifact_id);
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        out.push(Game { id, store: "Epic Games", argv: vec!["xdg-open".into(), epic_url(&app)], name: app.title, ..Game::default() });
+    }
+}
+
 // Heroic
 
 /// Heroic's launch URL for a game of `runner` (`legendary`, `gog`).
@@ -338,13 +412,14 @@ pub fn gog_installed(installed: &str, library: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-fn heroic_games(root: &Path, seen: &mut HashSet<String>, out: &mut Vec<Game>) {
+/// A game the Epic launcher already lists (by title) is left to it.
+fn heroic_games(root: &Path, epic_titles: &HashSet<String>, seen: &mut HashSet<String>, out: &mut Vec<Game>) {
     let read = |rel: &str| std::fs::read_to_string(root.join(rel)).unwrap_or_default();
     let epic = legendary_installed(&read("legendaryConfig/legendary/installed.json")).into_iter().map(|g| ("legendary", "Epic Games", g));
     let gog = gog_installed(&read("gog_store/installed.json"), &read("store_cache/gog_library.json")).into_iter().map(|g| ("gog", "GOG", g));
     for (runner, store, (app, title)) in epic.chain(gog) {
         let id = format!("heroic_{runner}_{app}");
-        if !seen.insert(id.clone()) {
+        if epic_titles.contains(&title.to_lowercase()) || !seen.insert(id.clone()) {
             continue;
         }
         let image = ["jpg", "png", "webp"]
@@ -357,8 +432,9 @@ fn heroic_games(root: &Path, seen: &mut HashSet<String>, out: &mut Vec<Game>) {
     }
 }
 
-/// Every installed game Steam and Heroic list, native homes before Flatpak
-/// ones, a game listed once.
+/// Every installed game Steam, the Epic launcher and Heroic list, native
+/// homes before Flatpak ones, a game listed once: one both the Epic
+/// launcher and Heroic list is the launcher's.
 pub fn read_games(h: &Homes) -> GameLibrary {
     let mut found = GameLibrary::default();
     let mut seen = HashSet::new();
@@ -376,11 +452,19 @@ pub fn read_games(h: &Homes) -> GameLibrary {
             steam_games(&root, flatpak, &mut seen, &mut found.games);
         }
     }
+    let epic_first = found.games.len();
+    for root in [h.data.join(EPIC_DIR), h.home.join(".local/share").join(EPIC_DIR)] {
+        if fresh(&root) {
+            found.installed = true;
+            epic_games(&root, &mut seen, &mut found.games);
+        }
+    }
+    let epic_titles: HashSet<String> = found.games[epic_first..].iter().map(|g| g.name.to_lowercase()).collect();
     let heroic = [h.config.join("heroic"), h.home.join(".config/heroic"), h.home.join(".var/app").join(HEROIC_FLATPAK).join("config/heroic")];
     for root in heroic {
         if fresh(&root) {
             found.installed = true;
-            heroic_games(&root, &mut seen, &mut found.games);
+            heroic_games(&root, &epic_titles, &mut seen, &mut found.games);
         }
     }
     found.games.sort_by(|a, b| b.last_played.cmp(&a.last_played).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
@@ -388,13 +472,18 @@ pub fn read_games(h: &Homes) -> GameLibrary {
 }
 
 /// The game a desktop entry's Exec launches: a Steam shortcut's
-/// `steam://rungameid/<id>`, a Heroic one's `heroic://launch` URL, as the
-/// game's own row id.
+/// `steam://rungameid/<id>`, an Epic one's `com.epicgames.launcher://apps/`
+/// link, a Heroic one's `heroic://launch` URL, as the game's own row id.
 pub fn launched_game(argv: &[String]) -> Option<String> {
     argv.iter().find_map(|arg| {
         if let Some(rest) = arg.split("steam://rungameid/").nth(1) {
             let id: String = rest.chars().take_while(char::is_ascii_digit).collect();
             return (!id.is_empty()).then(|| format!("steam_app_{id}"));
+        }
+        if let Some(rest) = arg.split("com.epicgames.launcher://apps/").nth(1) {
+            let app = percent_encoding::percent_decode_str(rest.split('?').next().unwrap_or_default()).decode_utf8_lossy().into_owned();
+            let artifact = app.rsplit(':').next().filter(|a| !a.is_empty() && app.contains(':'))?;
+            return Some(format!("epic_{artifact}"));
         }
         let rest = arg.split("heroic://launch").nth(1)?;
         let (runner, app) = match rest.strip_prefix('?') {
@@ -414,7 +503,7 @@ pub fn launched_game(argv: &[String]) -> Option<String> {
     })
 }
 
-/// The route's entry, while Steam or Heroic is installed.
+/// The route's entry, while a store is installed.
 pub fn games_entries(installed: bool) -> Entries {
     let mut out = Entries::new();
     if installed {
@@ -517,8 +606,30 @@ mod tests {
         assert_eq!(launched_game(&argv(&["flatpak", "run", "com.valvesoftware.Steam", "steam://rungameid/7"])), Some("steam_app_7".into()));
         assert_eq!(launched_game(&argv(&["xdg-open", "heroic://launch/legendary/Sugar"])), Some("heroic_legendary_Sugar".into()));
         assert_eq!(launched_game(&argv(&["xdg-open", &heroic_url("gog", "1207658924")])), Some("heroic_gog_1207658924".into()));
+        let fortnite = EpicApp { namespace: "fn".into(), item_id: "4fe7".into(), artifact_id: "Fortnite".into(), title: "Fortnite".into() };
+        assert_eq!(launched_game(&argv(&["xdg-open", &epic_url(&fortnite)])), Some("epic_Fortnite".into()));
         assert_eq!(launched_game(&argv(&["steam"])), None);
         assert_eq!(launched_game(&argv(&["foot"])), None);
+    }
+
+    #[test]
+    fn epic_journal_last_record_wins() {
+        let journal = [
+            r#"{"version":1,"writtenAt":"2026-12-02T17:33:50Z","entries":5}"#,
+            r#"{"installationId":"A","complete":false,"namespace":"fn","itemId":"4fe7","artifactId":"Fortnite","tags":["x"]}"#,
+            r#"{"installationId":"B","complete":true,"namespace":"9773","itemId":"5301","artifactId":"Sugar"}"#,
+            r#"{"installationId":"C","complete":true,"namespace":"fn","itemId":"d1","artifactId":"FortniteDLC","parentInstallationId":"A"}"#,
+            r#"{"installationId":"D","complete":true,"namespace":"x","itemId":"gone","artifactId":"Gone","deleted":true}"#,
+            r#"{"installationId":"A","complete":true,"namespace":"fn","itemId":"4fe7","artifactId":"Fortnite","tags":["x"]}"#,
+            r#"{"installationId":"E","complete":true,"namespace":"x","itemId":"half","artifactId":"Half"}"#,
+            r#"{"installationId":"E","complete":false,"namespace":"x","itemId":"half","artifactId":"Half"}"#,
+        ]
+        .join("\n");
+        let catalog = r#"{"items": {"4fe7": {"item": {"title": "Fortnite", "keyImages": [{"type": "DieselGameBoxTall", "url": "https://cdn1.epicgames.com/x"}]}}}}"#;
+        let apps = epic_installed(&journal, catalog);
+        let titles: Vec<&str> = apps.iter().map(|a| a.title.as_str()).collect();
+        assert_eq!(titles, ["Fortnite", "Sugar"], "the catalog's title, else the artifact id; DLC, deleted and incomplete left out");
+        assert_eq!(epic_url(&apps[0]), "com.epicgames.launcher://apps/fn%3A4fe7%3AFortnite?action=launch&silent=true");
     }
 
     fn tree(base: &Path) {
@@ -538,8 +649,13 @@ mod tests {
         w("data/Steam/appcache/librarycache/13/0123456789abcdef0123456789abcdef01234567.jpg", "x");
         w("data/Steam/appcache/librarycache/13/header.jpg", "x");
         w("data/Steam/appcache/librarycache/10/header.jpg", "x");
-        w("config/heroic/legendaryConfig/legendary/installed.json", r#"{"Sugar": {"title": "Rocket League", "app_name": "Sugar", "is_dlc": false}}"#);
         w("config/heroic/icons/Sugar.jpg", "x");
+        w("config/heroic/legendaryConfig/legendary/installed.json", r#"{"Sugar": {"title": "Rocket League", "app_name": "Sugar", "is_dlc": false}, "Fen": {"title": "Fennec", "app_name": "Fen", "is_dlc": false}}"#);
+        w(
+            "data/com.epicgames.eglv2/installations.jsonl",
+            "{\"version\":1}\n{\"installationId\":\"B\",\"complete\":true,\"namespace\":\"9773\",\"itemId\":\"5301\",\"artifactId\":\"Sugar\"}\n",
+        );
+        w("data/com.epicgames.eglv2/cache/prod/catalog-cache.json", r#"{"items": {"5301": {"item": {"title": "Rocket League"}}}}"#);
     }
 
     #[test]
@@ -550,15 +666,17 @@ mod tests {
         let found = read_games(&Homes { home: base.join("home"), data: base.join("data"), config: base.join("config") });
         assert!(found.installed);
         let names: Vec<&str> = found.games.iter().map(|g| g.name.as_str()).collect();
-        assert_eq!(names, ["Bravo", "Alpha", "Rocket League"], "played most recently first; the half installed app and Proton left out");
+        assert_eq!(names, ["Bravo", "Alpha", "Fennec", "Rocket League"], "played most recently first; the half installed app and Proton left out");
         let bravo = &found.games[0];
         assert_eq!((bravo.id.as_str(), bravo.class.as_str(), bravo.icon_name.as_str()), ("steam_app_13", "steam_app_13", "steam_icon_13"));
         assert_eq!(bravo.argv, ["steam", "steam://rungameid/13"]);
         assert!(bravo.image.ends_with("0123456789abcdef0123456789abcdef01234567.jpg"), "the square icon over the header");
         assert!(found.games[1].image.ends_with("10/header.jpg"));
-        let rl = &found.games[2];
-        assert_eq!(rl.argv, ["xdg-open", "heroic://launch?appName=Sugar&runner=legendary"]);
-        assert!(rl.image.ends_with("icons/Sugar.jpg") && rl.class.is_empty());
+        let rl = &found.games[3];
+        assert_eq!((rl.id.as_str(), rl.store), ("epic_Sugar", "Epic Games"), "the Epic launcher's over Heroic's");
+        assert_eq!(rl.argv, ["xdg-open", "com.epicgames.launcher://apps/9773%3A5301%3ASugar?action=launch&silent=true"]);
+        assert_eq!(found.games[2].argv, ["xdg-open", "heroic://launch?appName=Fen&runner=legendary"]);
+        assert!(found.games.iter().all(|g| g.id != "heroic_legendary_Sugar"));
         let none = read_games(&Homes { home: base.join("nobody"), data: base.join("nobody"), config: base.join("nobody") });
         assert_eq!(none, GameLibrary::default());
         let _ = std::fs::remove_dir_all(&base);

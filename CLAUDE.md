@@ -793,16 +793,20 @@ committed outputs as JSON, which `dev/remote.sh`, `dev/vm.sh` and
   timeout, the holder gone 60s on, and the seconds from that release to
   the screensaver printed.
 - `games.sh` `--games`: the launcher's games provider over a Steam root
-  with a second library and a Heroic config staged in the isolated HOME:
-  the Games mode listing exactly the four games (Proton, a downloading app
-  and a game a `steam://rungameid/` desktop entry already lists left out),
+  with a second library, an Epic Games Launcher journal and a Heroic
+  config staged in the isolated HOME: the Games mode listing exactly the
+  six games (Proton, a downloading app, a game a `steam://rungameid/`
+  desktop entry already lists, an Epic DLC, a deleted Epic game and
+  Heroic's copy of an Epic launcher game left out, an Epic install's
+  incomplete record superseded by its complete one),
   each with a picture on disk drawn with it and the most recently played
   first (photographed), "portal" listing the desktop entry and no game
   row, "Smoke Quest" and a real Enter reaching a PATH-shimmed `steam` as
   exactly `steam://rungameid/1091500` with a running
   `launch:steam_app_1091500` item until the shim's window of that class
-  maps, and the Epic game reaching an `xdg-open` shim as
-  `heroic://launch?appName=Fennec&runner=legendary`.
+  maps, Heroic's Epic game reaching an `xdg-open` shim as
+  `heroic://launch?appName=Fennec&runner=legendary` and the Epic launcher's
+  as its `com.epicgames.launcher://apps/` link.
 - `glass_behind.sh` `--glass-behind`: the shipped layer rules from
   `docs/examples/hyprland/formalshell.lua` loaded and blur turned on, the
   launcher, the audio panel, the notification centre, the volume OSD, the

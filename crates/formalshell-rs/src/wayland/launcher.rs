@@ -1119,7 +1119,7 @@ impl App {
     pub(super) fn launcher_changed(&mut self, topic: Topic) {
         match topic {
             Topic::Menu => {
-                // The games route comes and goes with Steam and Heroic.
+                // The games route comes and goes with the stores.
                 if self.launch.buttons.as_ref().is_some_and(|b| b.games != self.store.menu.games_installed()) {
                     self.launcher_inputs();
                 }

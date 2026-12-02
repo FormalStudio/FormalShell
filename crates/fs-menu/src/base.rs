@@ -25,7 +25,7 @@ pub struct BaseInputs {
     pub share: Option<ShareInputs>,
     /// Each launcher plugin's mode, `(route id, name)`.
     pub plugin_modes: Vec<(String, String)>,
-    /// Steam or Heroic is installed: the games route.
+    /// Steam, the Epic launcher or Heroic is installed: the games route.
     pub games: bool,
 }
 
