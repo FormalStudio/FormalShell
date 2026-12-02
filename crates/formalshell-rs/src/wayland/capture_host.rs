@@ -1351,7 +1351,11 @@ pub fn events(app: &mut App) {
             Event::Picture { generation, frame } if app.pin_wants(generation) => app.pin_landed(generation, frame),
             Event::Picture { generation, frame } => crate::wayland::capture_edit::picture(app, generation, frame),
             Event::Thumb { generation, picture } => app.thumb_landed(generation, picture),
-            Event::Read { generation, result } => grab_read(app, generation, result),
+            Event::Read { generation, result } => {
+                if !crate::wayland::capture_edit::layer_landed(app, generation, &result) {
+                    grab_read(app, generation, result);
+                }
+            }
             Event::Frame { generation, output, frame } => {
                 if generation == app.capture.picker.generation && app.capture.picker.pending_freezes > 0 {
                     let why = if frame.is_none() { "the frame could not be decoded" } else { "" };

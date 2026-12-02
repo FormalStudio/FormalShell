@@ -30,10 +30,19 @@
 #   one undone and redone (ink);
 # - Copy text off a shot of a foot window carrying known text, the toolbar's
 #   button clicked: the text on the clipboard;
+# - the text layer over that shot (§9): Shift+T, a drag over EDITOR off
+#   `textLayer.wordBoxes` selecting it, Ctrl+C putting it on the clipboard
+#   with its toast, a double click taking TEXT and a triple click the whole
+#   line as one band; the band lighting its own pixels and not a 6px ring
+#   round them at fit and again zoomed and panned (each frame against one
+#   with the selection cleared by Escape, the editor left open), and the
+#   written shot carrying none of it. In place, the resized region's layer
+#   reading the region's own crop;
 # - state.json's `capture` keeping the colour, width and last tool.
 #
 # Every step is photographed: the editor with its shapes, the colour
-# popover, the resized region, the editor on a file zoomed and panned.
+# popover, the resized region, a word and a line selected, the line zoomed
+# and panned, the editor on a file zoomed and panned.
 leg_capture_annotate_flag="--capture-annotate"
 leg_capture_annotate_order=207
 leg_capture_annotate_compositors="hyprland"
@@ -43,7 +52,7 @@ leg_capture_annotate_claims="pointer clipboard screen=shared"
 capture_annotate_dir="$shot_dir/capture-annotate"
 
 leg_capture_annotate_timing() {
-  leg_timing 150
+  leg_timing 175
 }
 
 leg_capture_annotate_drive() {
@@ -185,6 +194,7 @@ editor window-saved '.editor.open == false and .capturing == false and .lastPath
 "$wl_copy_bin" 'before copy text'
 call screenshot full > /dev/null 2>&1
 until_jq 15 "$d/ocr-shot.json" '.capturing == false and .lastPath != ""' call screenshot status
+cp "$("$jq_bin" -r .lastPath "$d/ocr-shot.json")" "$d/ocr-shot.png"
 call screenshot edit "" > "$d/ocr-edit-reply.txt" 2>&1
 editor ocr-open '.editor.open and .editor.where == "file"'
 sleep 0.5
@@ -195,8 +205,62 @@ for _ in $(seq 1 40); do
   grep -q FORMALSHELL "$d/ocr-clipboard.txt" && break
   sleep 0.5
 done
+call capture status > "$d/ocr-capture.json" 2>&1
+st ocr-read
+
+# The text layer over the same shot: a word dragged, copied, a double and a
+# triple click, the line's highlight zoomed and panned, Escape clearing it.
+editor text-ready '.editor.textLayer.state == "ready"' 30
+"$wl_copy_bin" 'before text layer'
+key -M shift -k t -m shift
+st text-tool
+"$grim_bin" "$d/text-none.png"
+# word <status> <text> <frac>: the point <frac> of the way across the word's
+# box, on its middle row, in logical pixels.
+word() { "$jq_bin" -r --arg w "$2" --argjson f "$3" '.editor as $e | [$e.textLayer.wordBoxes[] | select(.text == $w)][0] | "\($e.view.x + (.x + .width * $f) * $e.view.scale | floor) \($e.view.y + (.y + .height / 2) * $e.view.scale | floor)"' "$d/$1.json"; }
+read -r ax ay <<< "$(word text-tool EDITOR 0.1)"
+read -r bx by <<< "$(word text-tool EDITOR 0.9)"
+drag "$ax" "$ay" "$bx" "$by"
+st text-word
+"$grim_bin" "$d/text-word.png"
+key -M ctrl -k c -m ctrl
+for _ in $(seq 1 20); do
+  "$wl_paste_bin" --no-newline > "$d/text-clipboard.txt" 2>/dev/null
+  [ "$(cat "$d/text-clipboard.txt")" = EDITOR ] && break
+  sleep 0.25
+done
+call debug dump | "$jq_bin" '[.toasts[] | {summary, body}]' > "$d/text-toasts.json" 2>&1
+read -r x y <<< "$(word text-tool TEXT 0.5)"
+vp at "$x" "$y" "$LW" "$LH" wait 80 down wait 30 up wait 90 down wait 30 up; sleep 0.4
+st text-double
+read -r x y <<< "$(word text-tool FORMALSHELL 0.5)"
+vp at "$x" "$y" "$LW" "$LH" wait 80 down wait 30 up wait 90 down wait 30 up wait 90 down wait 30 up; sleep 0.4
+st text-triple
+"$grim_bin" "$d/text-line.png"
+to "$x" "$y"
+"$wtype_bin" -M ctrl -s 1500 -m ctrl &
+sleep 0.6
+"$wlrctl_bin" pointer scroll -30 0 > /dev/null 2>&1
+wait
+sleep 0.4
+st text-zoom
+"$wtype_bin" -P space -s 2000 -p space &
+sleep 0.6
+drag "$x" $(( y + 40 )) $(( x + 80 )) $(( y + 80 ))
+wait
+st text-pan
+"$grim_bin" "$d/text-pan.png"
 key -k Escape
-editor ocr-closed '.editor.open == false'
+st text-escaped
+"$grim_bin" "$d/text-pan-none.png"
+key -M ctrl -k 0 -m ctrl
+ocr=$("$jq_bin" -r .lastPath "$d/ocr-shot.json")
+cp "$ocr" "$d/text-before.png"
+before=$(sha "$ocr")
+key -k Return
+rewritten "$ocr" "$before"
+editor ocr-closed '.editor.open == false' 15
+cp "$ocr" "$d/text-export.png"
 "$wmctl_bin" dispatch 'hl.dsp.window.close({ window = "class:formalshell-annotate-ocr" })' > /dev/null 2>&1
 sleep 1
 
@@ -272,7 +336,7 @@ capture_annotate_ink() {
 leg_capture_annotate_assert() {
   local d=$capture_annotate_dir tag f e cx cy x y w h r g b block got ref mean_in mean_out area
   png_dims() { "$file_bin" -b "$1" | sed -n 's/.*PNG image data, \([0-9]*\) x \([0-9]*\).*/\1 \2/p'; }
-  for f in bare place-empty place-popover place-shapes place-resized place-window file-open file-zoom file-pan file-shapes; do
+  for f in bare place-empty place-popover place-shapes place-resized place-window ocr-shot text-word text-line text-pan file-open file-zoom file-pan file-shapes; do
     [ -s "$d/$f.png" ] || fail "--capture-annotate: no frame at $d/$f.png"
     tag=${f^^}
     echo "SMOKE_CAPTURE_ANNOTATE_${tag//-/_} $d/$f.png"
@@ -376,7 +440,44 @@ leg_capture_annotate_assert() {
   [ "$got" -le $(( w * h / 50 )) ] || fail "--capture-annotate: the overlay's crop differs from the export in $got pixels"
 
   # Copy text.
-  grep -q 'FORMALSHELL' "$d/ocr-clipboard.txt" || fail "--capture-annotate: Copy text put '$(cat "$d/ocr-clipboard.txt")' on the clipboard"
+  grep -q 'FORMALSHELL' "$d/ocr-clipboard.txt" || fail "--capture-annotate: Copy text put '$(cat "$d/ocr-clipboard.txt")' on the clipboard, capture status $("$jq_bin" -c . "$d/ocr-capture.json"), the layer $("$jq_bin" -c '.editor.textLayer | del(.wordBoxes)' "$d/ocr-read.json")"
+
+  # The text layer.
+  expect_jq "$d/resized.json" '(.editor.textLayer.crop | map_values(round)) == (.editor.crop | map_values(round))' "--capture-annotate: the resized region's text layer reads another crop" '{layer: .editor.textLayer.crop, crop: .editor.crop}'
+  expect_jq "$d/text-tool.json" '.editor.tool == "select-text" and .editor.textLayer.state == "ready" and any(.editor.textLayer.wordBoxes[]; .text == "EDITOR")' "--capture-annotate: Shift+T did not pick the text tool over a read picture" '{tool: .editor.tool, layer: (.editor.textLayer | del(.wordBoxes))}'
+  expect_jq "$d/text-word.json" '.editor.textLayer.selectedText == "EDITOR" and (.editor.textLayer.highlight | length) == 1' "--capture-annotate: the drag did not select EDITOR" '.editor.textLayer | del(.wordBoxes)'
+  expect_jq "$d/text-word.json" '.editor.textLayer as $l | [$l.wordBoxes[] | select(.text == "EDITOR")][0] as $w | $l.highlight[0] as $h | $h.y <= $w.y and $h.y + $h.height >= $w.y + $w.height and $h.height <= $w.height * 1.6' "--capture-annotate: EDITOR's band is not a line's height round the word" '.editor.textLayer.highlight'
+  [ "$(cat "$d/text-clipboard.txt")" = EDITOR ] || fail "--capture-annotate: Ctrl+C put '$(cat "$d/text-clipboard.txt")' on the clipboard, not EDITOR"
+  expect_jq "$d/text-toasts.json" 'any(.[]; .summary == "TEXT COPIED" and .body == "EDITOR")' "--capture-annotate: Ctrl+C raised no TEXT COPIED toast naming EDITOR" .
+  expect_jq "$d/text-double.json" '.editor.textLayer.selectedText == "TEXT"' "--capture-annotate: a double click did not take the word TEXT" .editor.textLayer.selectedText
+  expect_jq "$d/text-triple.json" '.editor.textLayer.selectedText == "FORMALSHELL EDITOR TEXT" and (.editor.textLayer.highlight | length) == 1' "--capture-annotate: a triple click did not take the line as one band" '.editor.textLayer | {selectedText, highlight}'
+  expect_jq "$d/text-pan.json" '.editor.zoom > 1.2 and .editor.textLayer.selectedText == "FORMALSHELL EDITOR TEXT"' "--capture-annotate: zooming and panning lost the line's selection" '{zoom: .editor.zoom, sel: .editor.textLayer.selectedText}'
+  expect_jq "$d/text-escaped.json" '.editor.open and .editor.textLayer.selection == null' "--capture-annotate: Escape did not clear the selection with the editor left open" '{open: .editor.open, sel: .editor.textLayer.selection}'
+  # band <status> <grow>: the first highlight band in the frame's pixels,
+  # grown <grow> px each way, as an ImageMagick geometry.
+  band() { "$jq_bin" -r --argjson s "${out_scale:-1}" --argjson g "$2" '.editor as $e | $e.textLayer.highlight[0] | [($e.view.x + .x * $e.view.scale) * $s, ($e.view.y + .y * $e.view.scale) * $s, .width * $e.view.scale * $s, .height * $e.view.scale * $s] | map(round) | "\(.[2] + $g * 2)x\(.[3] + $g * 2)+\(.[0] - $g)+\(.[1] - $g)"' "$d/$1.json"; }
+  # lit <with> <without> <status> <name>: the band, a pixel in from its
+  # edge, changes most of its pixels between the two frames, and the ring
+  # from 2px to 6px round it next to none.
+  lit() {
+    local inner near outer gi gn go ai an ao
+    inner=$(band "$3" -1); near=$(band "$3" 2); outer=$(band "$3" 6)
+    for g in inner near outer; do
+      "$convert_bin" "$d/$1" -crop "${!g}" +repage "$d/$4-$g-a.png"; "$convert_bin" "$d/$2" -crop "${!g}" +repage "$d/$4-$g-b.png"
+    done
+    gi=$(diff_px "$d/$4-inner-a.png" "$d/$4-inner-b.png" 3); gn=$(diff_px "$d/$4-near-a.png" "$d/$4-near-b.png" 3); go=$(diff_px "$d/$4-outer-a.png" "$d/$4-outer-b.png" 3)
+    ai=$(png_dims "$d/$4-inner-a.png" | awk '{print $1 * $2}'); an=$(png_dims "$d/$4-near-a.png" | awk '{print $1 * $2}'); ao=$(png_dims "$d/$4-outer-a.png" | awk '{print $1 * $2}')
+    echo "$4 highlight $(band "$3" 0): $gi of $ai pixels lit, $(( go - gn )) of $(( ao - an )) in the ring round it"
+    [ "$gi" -ge $(( ai * 6 / 10 )) ] || fail "--capture-annotate: the $4 highlight lights $gi of the $ai pixels of its own band at $inner"
+    [ $(( go - gn )) -le $(( (ao - an) / 20 )) ] || fail "--capture-annotate: the $4 highlight spills $(( go - gn )) pixels past its band at $(band "$3" 0)"
+  }
+  echo "EDITOR read at $("$jq_bin" -c '[.editor.textLayer.wordBoxes[] | select(.text == "EDITOR")][0]' "$d/text-word.json"), its band $("$jq_bin" -c '.editor.textLayer.highlight[0]' "$d/text-word.json")"
+  lit text-word.png text-none.png text-word word
+  lit text-pan.png text-pan-none.png text-pan panned
+  read -r w h < <(png_dims "$d/text-before.png")
+  got=$(diff_px "$d/text-export.png" "$d/text-before.png" 3)
+  echo "text layer export: $got of $(( w * h )) pixels off the shot"
+  [ "$got" -le $(( w * h / 2000 )) ] || fail "--capture-annotate: the written shot carries $got pixels of the text layer"
 
   # The editor on a file.
   f=$("$jq_bin" -r .lastPath "$d/file-shot.json")

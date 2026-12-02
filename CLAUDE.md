@@ -502,12 +502,21 @@ committed outputs as JSON, which `dev/remote.sh`, `dev/vm.sh` and
   unlike the screen and one colour a block, the spotlight darkening the
   grey outside it) and against the overlay's own frame over the crop. A
   window selection with no handles; Copy text off a shot of a foot window
-  reaching the clipboard; the editor on a file opened off the thumbnail,
-  Ctrl+wheel zooming, Space+drag panning, Ctrl+0 fitting and Return
+  reaching the clipboard, and the text layer over that shot (§9): Shift+T
+  and a drag over EDITOR off `textLayer.wordBoxes` selecting it, its band
+  no taller than a line round the word, Ctrl+C copying it with its toast,
+  a double click taking TEXT and a triple click the line as one band, the
+  band lighting its own pixels and not a ring round them at fit and again
+  zoomed and panned (each against a frame with the selection cleared by
+  Escape, the editor left open), and the written shot carrying none of
+  it; in place, the resized region's layer reading its own crop; the
+  editor on a file opened off the thumbnail, Ctrl+wheel zooming,
+  Space+drag panning, Ctrl+0 fitting and Return
   writing a rect into the file, and a rect undone (absent from its file)
   and redone (present); state.json keeping the colour, width and tool.
-  The editor with its shapes, the popover, the resized region and the file
-  zoomed and panned photographed; ride `--light` for the light ones.
+  The editor with its shapes, the popover, the resized region, a word and
+  a line selected, the line zoomed and panned, and the file zoomed and
+  panned photographed; ride `--light` for the light ones.
 - `capture_text.sh` `--capture-text`: the overlay's Text mode (the
   capture spec's §9) on a real pointer and real keys over two foot
   windows, one printing three known lines in monospace 20 and one flat:

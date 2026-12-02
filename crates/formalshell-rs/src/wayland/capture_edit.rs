@@ -20,7 +20,7 @@ use super::App;
 use super::capture_host::{self as cap, runtime_dir};
 use crate::services::capture::{self as svc, Export};
 use crate::surface::{Backend, Surface};
-use crate::surfaces::capture::editor::{Act, Editor};
+use crate::surfaces::capture::editor::{Act, Editor, Reading};
 use crate::surfaces::capture::file::{FileSheet, View};
 use crate::surfaces::capture::marks::{self, Cache};
 use crate::surfaces::capture::picker::{Place, rect_json};
@@ -100,6 +100,69 @@ pub fn place_open(app: &mut App) {
     p.editor = Some(Editor::new(frame, 1.0 / k, &p.prefs));
     // An editor open is no forgotten overlay.
     app.capture.shot.watch += 1;
+    layer_sync(app, false);
+}
+
+/// The text layer read again when the box of the picture it covers is not
+/// the one it read: a fresh editor, or a held region resized.
+pub fn layer_sync(app: &mut App, file: bool) {
+    let crop = if file { None } else { place_crop(app) };
+    let lang = crate::settings::OCR_LANGUAGE.get(&app.store.config).to_owned();
+    let g = app.capture.generation();
+    let ed = if file { app.capture_edit.file.as_mut().and_then(|f| f.editor.as_mut()) } else { app.capture.picker.editor.as_mut() };
+    let Some(ed) = ed else { return };
+    let (w, h) = (i32::from(ed.base.pixmap.width()), i32::from(ed.base.pixmap.height()));
+    let crop = crop.map_or((0, 0, w, h), |(x0, y0, x1, y1)| (x0.clamp(0, w), y0.clamp(0, h), x1.clamp(0, w), y1.clamp(0, h)));
+    if ed.text.state != Reading::Idle && ed.text.crop == crop {
+        return;
+    }
+    ed.text.begin(g, crop);
+    let bitmap = ed.base.clone();
+    app.runtime.service(move |ctx| svc::read(ctx, g, svc::Source::Bitmap { bitmap, crop }, lang));
+    redraw(app, file);
+}
+
+/// A recognition landed: true when it was an editor's text layer.
+pub fn layer_landed(app: &mut App, generation: u64, result: &Result<fs_system::capture::ocr::Page, String>) -> bool {
+    for file in [true, false] {
+        let ed = if file { app.capture_edit.file.as_mut().and_then(|f| f.editor.as_mut()) } else { app.capture.picker.editor.as_mut() };
+        if let Some(ed) = ed.filter(|ed| ed.text.generation == generation && ed.text.state == Reading::Running) {
+            if let Err(why) = result {
+                eprintln!("CaptureEdit: text layer: {why}");
+            }
+            ed.text.landed(result);
+            redraw(app, file);
+            return true;
+        }
+    }
+    false
+}
+
+/// The pointer's shape over an editor: an I-beam over recognised text
+/// while the Text tool is up.
+fn reader_cursor(app: &mut App, over_text: bool) {
+    let shape = if over_text { Cursor::Text } else { Cursor::Crosshair };
+    let Some((serial, now)) = app.cursor else { return };
+    if now == shape {
+        return;
+    }
+    if let Some(device) = &app.cursor_device {
+        device.set_shape(serial, shape);
+    }
+    app.cursor = Some((serial, shape));
+}
+
+/// Over the held selection's editor at global (gx, gy).
+pub fn place_hover(app: &mut App, gx: f64, gy: f64) {
+    let p = &app.capture.picker;
+    let over = match (p.editor.as_ref(), p.place.as_ref(), p.held.as_ref()) {
+        (Some(ed), Some(place), Some(held)) if ed.reader && held.rect().contains(gx, gy) => {
+            let (px, py) = place.picture(gx, gy);
+            ed.text.page.over_text(px, py)
+        }
+        _ => false,
+    };
+    reader_cursor(app, over);
 }
 
 /// A press over a held selection with the editor open, at global (gx, gy):
@@ -288,6 +351,12 @@ fn apply(app: &mut App, act: Act, file: bool) -> Result<(), String> {
         }
         (Act::Reselect, true) => {}
         (Act::Ocr, _) => ocr(app, file),
+        (Act::CopyText, _) => {
+            let text = editor_mut(app).map(|ed| ed.text.text()).unwrap_or_default();
+            if !text.is_empty() {
+                cap::copy_text(app, text, false);
+            }
+        }
         (Act::Done, true) => file_out(app, Out::Write { copy: true }),
         (Act::Save, true) => file_out(app, Out::Write { copy: false }),
         (Act::Copy, true) => file_out(app, Out::Copy),
@@ -497,6 +566,7 @@ pub fn picture(app: &mut App, generation: u64, frame: Option<crate::scene::Bitma
     f.dirty = true;
     app.capture.picker.prefs = prefs;
     crate::trace::mapped(crate::trace::Surface::CaptureEdit, crate::trace::State::Mapped);
+    layer_sync(app, true);
 }
 
 /// Whether the editor up is a window shot's.
@@ -617,10 +687,13 @@ impl App {
                     _ => {}
                 }
                 let tip = hit.as_ref().filter(|_| ed.pop == crate::surfaces::capture::editor::Pop::None).and_then(|h| h.tip.clone().map(|t| (t, h.rect)));
+                let inside = f.sheet.viewport.contains(&IRect::new(lx.floor() as i32, ly.floor() as i32, 1, 1));
+                let over_text = ed.reader && !on_bar && inside && ed.text.page.over_text(pic.0, pic.1);
                 match tip {
                     Some((text, rect)) => self.tips.show(tooltip::Ask { owner: TIP_OWNER.into(), text, rect, bar: None }, now),
                     None => self.tips.hide(Some(TIP_OWNER), now),
                 }
+                reader_cursor(self, over_text);
             }
             PointerEventKind::Press { button, .. } => {
                 if button == crate::input::BTN_MIDDLE || (button == crate::input::BTN_LEFT && f.space) {

@@ -320,6 +320,7 @@ impl App {
                     if let Some(h) = &mut self.capture.picker.held {
                         h.grab = None;
                     }
+                    crate::wayland::capture_edit::layer_sync(self, false);
                     self.picker_sync();
                     return;
                 }
@@ -385,6 +386,7 @@ impl App {
                 let c = cap::cands(self);
                 self.capture.picker.track(&c, gx, gy);
             }
+            None if picker.editor.is_some() => crate::wayland::capture_edit::place_hover(self, gx, gy),
             None => {}
         }
         self.picker_sync();

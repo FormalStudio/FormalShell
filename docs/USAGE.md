@@ -3897,7 +3897,10 @@ appears. A region with nothing readable answers `NO TEXT FOUND`, with no
 clipboard write and no `lastError`. A language whose data is not installed
 fails saying `needs <lang> language data`.
 
-The thumbnail's menu has a Copy text row that reads the saved shot.
+The screenshot editor reads its picture the same way in the background:
+Shift+T (the toolbar's text cursor) selects recognised words like a
+document, a double click takes a word and a triple click a line, and
+Ctrl+C copies the selection. The thumbnail's menu has a Copy text row.
 
 **`capture color`** picks one pixel with slurp's point mode, reads it back
 through `grim -t ppm`, and copies `#RRGGBB`. Hyprland has no pick-colour
