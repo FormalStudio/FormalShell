@@ -752,7 +752,7 @@ mod tests {
             "windows": [{
                 "id": "a1", "title": "t", "appId": "helium", "initialAppId": "helium", "initialTitle": "t",
                 "tag": "atoll-mac", "pid": 42, "workspaceId": "DP-1:1", "overlay": null, "shown": true,
-                "focused": true, "floating": false, "fullscreen": false, "urgent": false,
+                "focused": true, "floating": false, "fullscreen": false, "content": "game", "urgent": false,
                 "column": 0, "row": 0, "rect": { "x": 8, "y": 8, "width": 1272, "height": 1424 }
             }],
             "focusedWindowId": "a1", "focusedWorkspaceId": "DP-1:1", "focusedOutput": "DP-1",
@@ -771,6 +771,7 @@ mod tests {
         assert_eq!(state.workspaces[0].zen, None);
         assert_eq!(state.outputs[0].reserved.top, 36);
         assert_eq!(state.windows[0].tag, "atoll-mac");
+        assert_eq!(state.windows[0].content, "game");
         assert!(!state.chrome.motion.enabled);
         assert_eq!(to_value(&state).unwrap(), wire);
 
@@ -778,9 +779,11 @@ mod tests {
         let mut older = wire;
         older.as_object_mut().unwrap().remove("handOver");
         older["windows"][0].as_object_mut().unwrap().remove("tag");
+        older["windows"][0].as_object_mut().unwrap().remove("content");
         older["chrome"].as_object_mut().unwrap().remove("motion");
         let state: State = from_value(older).unwrap();
         assert_eq!((state.hand_over, state.windows[0].tag.as_str()), (None, ""));
+        assert_eq!(state.windows[0].content, "");
         assert_eq!(state.chrome.motion, Motion::default());
         assert_eq!(to_value(State::default()).unwrap()["handOver"], json!(null));
     }
