@@ -208,8 +208,11 @@ leg_capture_scroll_assert() {
   [ "$h" -ge $(( s * 3 / 2 )) ] || fail "--capture-scroll: the picture is $h tall, the selection $s"
 
   # Every row once, in order, the header and the status line once.
-  "$convert_bin" "$f" -alpha off -colorspace Gray -negate -scale 200% "$d/ocr.png"
-  "$tesseract_bin" "$d/ocr.png" "$d/ocr" --psm 4 > /dev/null 2>&1
+  "$convert_bin" "$f" -alpha off -colorspace Gray -negate -bordercolor gray50 -border 24 -scale 200% "$d/ocr.png"
+  # One block keeps the rows in reading order; the status line, inverted,
+  # only reads under the page layout and off the picture's edge.
+  "$tesseract_bin" "$d/ocr.png" "$d/ocr" --psm 6 > /dev/null 2>&1
+  "$tesseract_bin" "$d/ocr.png" "$d/ocr-page" --psm 4 > /dev/null 2>&1
   echo "SMOKE_CAPTURE_SCROLL_OCR $d/ocr.txt"
   # The face's slashed zero reads as @ or O.
   nums=$(grep -oE 'ROW [0-9@OoIl]{3}' "$d/ocr.txt" | awk '{ print $2 }' | tr '@OoIl' '00011' | awk '{ print $1 + 0 }' || true)
@@ -223,8 +226,8 @@ leg_capture_scroll_assert() {
   sort -nc <<< "$nums" 2> /dev/null || fail "--capture-scroll: the rows are out of order: $(tr '\n' ' ' <<< "$nums")"
   [ "$want" -ge 40 ] || fail "--capture-scroll: the picture holds rows $first to $last only"
   [ "$missing" -le $(( want / 20 + 2 )) ] || fail "--capture-scroll: $missing of rows $first to $last are not in the picture"
-  [ "$(grep -c 'FORMALSHELL LONG SHOT' "$d/ocr.txt")" = 1 ] || fail "--capture-scroll: the header is in the picture $(grep -c 'FORMALSHELL LONG SHOT' "$d/ocr.txt") times"
-  [ "$(grep -c 'FIXTURE FOOTER' "$d/ocr.txt")" = 1 ] || fail "--capture-scroll: the status line is in the picture $(grep -c 'FIXTURE FOOTER' "$d/ocr.txt") times"
+  [ "$(grep -c 'FORMALSHELL LONG SHOT' "$d/ocr-page.txt")" = 1 ] || fail "--capture-scroll: the header is in the picture $(grep -c 'FORMALSHELL LONG SHOT' "$d/ocr-page.txt") times"
+  [ "$(grep -c 'FIXTURE FOOTER' "$d/ocr-page.txt")" = 1 ] || fail "--capture-scroll: the status line is in the picture $(grep -c 'FIXTURE FOOTER' "$d/ocr-page.txt") times"
 
   # Cancel puts the shot back as it was.
   "$jq_bin" -e --slurpfile a "$d/cancel-before.json" '.editor.open and .editor.where == "place" and .editor.crop == $a[0].editor.crop and (.editor.shapes | map(.box)) == ($a[0].editor.shapes | map(.box)) and (.editor.shapes | length) == 1' "$d/cancel-after.json" > /dev/null \
