@@ -1620,6 +1620,37 @@ fn two_outputs_and_the_touchpad() {
         (Some(false), Some(false))
     );
 
+    // Flipped in the host file, a reload reaches the live outputs, both ways.
+    let host = std::path::PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").unwrap())
+        .join("formalwm/host.json");
+    for (from, to) in [(false, true), (true, false)] {
+        let text = std::fs::read_to_string(&host).unwrap();
+        let flipped = text.replace(
+            &format!("\"directScanout\": {from}"),
+            &format!("\"directScanout\": {to}"),
+        );
+        assert_ne!(flipped, text);
+        std::fs::write(&host, flipped).unwrap();
+        session.state.reload_decoration_runtime();
+        let both = |session: &Session| {
+            let configs = &session.state.runtime_output_configs;
+            let scanout = |name: &str| configs.get(name).and_then(|config| config.direct_scanout);
+            (scanout("TEST-1"), scanout("TEST-2"))
+        };
+        for _ in 0..40 {
+            session.roundtrip();
+            if both(&session) == (Some(to), Some(to)) {
+                break;
+            }
+        }
+        assert_eq!(
+            both(&session),
+            (Some(to), Some(to)),
+            "after a reload to {to}"
+        );
+    }
+    let configs = &session.state.runtime_output_configs;
+
     // `cm_auto_hdr`: every output is SDR until fullscreen HDR content.
     let auto = Some(RuntimeHdrConfig::Mode(RuntimeHdrMode::Auto));
     assert_eq!(

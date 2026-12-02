@@ -294,7 +294,7 @@ and 2 of border.
 | 285 | `anr_missed_pings` | no | not ported: the core has no dialog for a client that stopped answering |
 | 288 | The lock is taken back by a restarted shell | no | the core's session lock; the backend agent's sweep proved lock and unlock on this build |
 | 291 | VRR off unless an output asks | rig, headless, unit | every bare session: `Output.vrr` false and the core never asked; `vrr` 2 and 3 as in the host table below; the levels 0 to 3 in `outputs_match_by_connector_then_description_then_the_catch_all` |
-| 294 | Direct scanout per host | headless | `directScanout` false in the host file reaches the core's setting for every output. What a plane then shows needs hardware |
+| 294 | Direct scanout per host | headless, no | `directScanout` false in the host file reaches the core's setting for every output, and flipped in the host file it is turned on and back off for the live outputs by a reload. With it on the core sends every surface on the output the scanout dmabuf feedback, and with it off the render feedback, whatever each frame placed on a plane (core test `an_output_sends_one_feedback_for_as_long_as_its_setting_holds`). What a plane then shows needs hardware: a fullscreen game on the g815's NVIDIA card |
 | 299 | Auto HDR | headless | every output is given the core's automatic mode: SDR until a fullscreen window shows HDR content. The switch itself needs an HDR panel, the g815's |
 | 306-308 | Xwayland renders at scale 1 | no | no Xwayland on the rig, no core setting |
 | 318-322 | The DualSense touchpad: flat, 0.7 | no | handed to the core by device name; no such device on the rig |
@@ -530,6 +530,7 @@ run of its workspace at e6493f8 has 581 passing).
 | S8: shake turned off while magnified left the cursor's clock running | 4cc164d2 | `cursor.sh`; `other_settings_drop_what_was_begun_under_the_last` |
 | Black under everything, also after a reload | b103e542, 5c1ba125 | line 279 above |
 | `directScanout`, auto HDR | 186f3cae, 2d0e1edf | lines 294 and 299 above |
+| A fullscreen game's dmabuf feedback changed whenever its buffer left the primary plane for a frame (a toast over it, a refused plane test), so it reallocated its swapchain twice for each | core f3789e4 | line 294 above; not seen on hardware |
 | `binds.handOver` and the window's tag | 7513a855 | the hand-over and tag rows of spec 2 and 3 |
 | The model and the seat drifted apart when an older window was focused over a newer one | 4ceb6e4f, core b5f290b | `focus.sh`; headless, which fails at the pick without the request and at the refused focus without the reconciling; core test `a_pick_is_not_refused_for_a_window_that_opened_later` |
 | `bind.escape` took the Escape from the focused client | 9bf7fb45, core 8f0b97b | `focus.sh`; headless; core test `a_non_consuming_binding_runs_and_the_client_still_gets_the_event` |
@@ -552,4 +553,6 @@ run of its workspace at e6493f8 has 581 passing).
 
 Needs the g815: Minecraft's confinement as an X11 window, the dynamic cursor
 on a hardware cursor plane, the HDR switch on a fullscreen HDR window, what
-`directScanout` does to a plane.
+`directScanout` does to a plane: a fullscreen Vulkan game (Sober) with it on,
+no black flash when a toast comes and goes, the game's frametime steady, and
+tearing engaged with the pointer hidden.
