@@ -9,6 +9,7 @@
 
 pub mod annotate;
 pub mod ocr;
+pub mod stitch;
 
 use fs_js as js;
 use chrono::{Datelike, NaiveDateTime, Timelike};
