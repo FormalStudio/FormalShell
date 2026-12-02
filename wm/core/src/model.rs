@@ -1828,8 +1828,15 @@ impl Model {
                 }
                 // Hyprland leaves size limits off tiles and centres a surface
                 // smaller than its box; a tile drawn bigger than the client
-                // would stretch its buffer.
-                if let Some((w, h)) = self.window(&cell.id).and_then(|win| win.max_size) {
+                // would stretch its buffer. Fullscreen covers the output
+                // whatever the client says: Wine pins a borderless game's
+                // limits to the size it was last given, so a game that
+                // started as a column would stay that size.
+                if let Some((w, h)) = self
+                    .window(&cell.id)
+                    .and_then(|win| win.max_size)
+                    .filter(|_| place.layer != Layer::Fullscreen)
+                {
                     let (cx, cy) = place.rect.center();
                     let w = if w > 0.0 {
                         place.rect.w.min(w)

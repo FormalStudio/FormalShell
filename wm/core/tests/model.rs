@@ -335,6 +335,10 @@ fn a_tile_that_bounds_its_size_sits_in_the_middle_of_its_cell() {
     assert_eq!(big.w, 300.0);
     assert_eq!(big.center().0, 960.0, "in the middle of the maximized area");
     assert!(model.toggle_big("a", Big::Maximized));
+    assert!(model.toggle_big("a", Big::Fullscreen));
+    let full = on_screen(&model, "a");
+    assert_eq!((full.w, full.h), (1920.0, 1080.0), "fullscreen ignores it");
+    assert!(model.toggle_big("a", Big::Fullscreen));
     model.set_max_size("a", None);
     assert_eq!(on_screen(&model, "a"), cell);
 }
