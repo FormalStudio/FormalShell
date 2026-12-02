@@ -190,7 +190,8 @@ impl State {
                     };
                     self.model.update(notif.id, &patch, now);
                 } else {
-                    let opts = AddOpts { quiet: false, timeout_ms: Some(timeout_ms) };
+                    let quiet = QUIET.get() && notif.urgency != Urgency::Critical;
+                    let opts = AddOpts { quiet, timeout_ms: Some(timeout_ms) };
                     self.model.add(&notif, now, &opts);
                     self.phone.local_arrived(&mut self.model, notif.id, now);
                 }
@@ -608,6 +609,18 @@ static CMD: OnceLock<async_channel::Sender<Cmd>> = OnceLock::new();
 /// a themed icon is picked for.
 static SCALE: LazyLock<(async_channel::Sender<f64>, async_channel::Receiver<f64>)> = LazyLock::new(async_channel::unbounded);
 
+thread_local! {
+    /// A game has the screen and `notifications.quietInGames` is on. Set and
+    /// read on the UI thread, where the store applies.
+    static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// From here on, an arrival that is not critical files into pending with no
+/// toast, as a quiet phone arrival does. Nothing is replayed when it ends.
+pub fn quiet_in_games(on: bool) {
+    QUIET.set(on);
+}
+
 /// Callable from any thread; only the latest is kept.
 pub fn scale(largest: f64) {
     while SCALE.1.try_recv().is_ok() {}
@@ -889,6 +902,27 @@ mod tests {
         s.apply(Diff::Phone { record: iphone::Notification { body: "Moved to Saturday".into(), ..sms(4012) }, quiet: false });
         assert_eq!(s.model.popups.len(), 1);
         assert_eq!(s.model.popups[0].body, "Moved to Saturday");
+    }
+
+    #[test]
+    fn a_game_files_all_but_critical_arrivals_into_pending() {
+        let mut s = State::default();
+        quiet_in_games(true);
+        s.apply(local(1));
+        let critical = |id: u32| {
+            let Diff::Arrived(mut a) = local(id) else { unreachable!() };
+            a.notif.urgency = Urgency::Critical;
+            Diff::Arrived(a)
+        };
+        s.apply(critical(2));
+        s.notify("Reminder", "m", Urgency::Critical);
+        quiet_in_games(false);
+        assert_eq!(s.model.pending.iter().map(|p| p.id).collect::<Vec<_>>(), [NotificationId::Server(1)]);
+        assert_eq!(s.model.popups.len(), 2, "the critical one and the reminder toast");
+        assert!(!s.model.dnd, "DND is left alone");
+        s.apply(local(3));
+        assert_eq!(s.model.pending.len(), 1, "nothing replayed, the next one toasts");
+        assert_eq!(s.model.popups.len(), 3);
     }
 
     #[test]

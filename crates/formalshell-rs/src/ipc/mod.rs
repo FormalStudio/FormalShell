@@ -27,6 +27,7 @@ mod display;
 mod dock;
 mod earbuds;
 mod gallery;
+mod game;
 mod ipad;
 mod iphone;
 mod lights;
@@ -109,6 +110,7 @@ fn targets() -> Vec<Target<App>> {
         network::target(),
         plugins::target(),
         caffeinate::target(),
+        game::target(),
         headset::target(),
         gallery::target(),
         lock::target(),

@@ -70,6 +70,7 @@ pub const KEYS: &[Key] = &[
         &[("bottom-right", "Bottom right"), ("top-right", "Top right"), ("bottom-left", "Bottom left"), ("top-left", "Top left")],
     ),
     switch("bar", "Notifications", settings::HIDE_CHROME, "Hide over fullscreen windows"),
+    switch("bar", "Notifications", settings::QUIET_IN_GAMES, "Quiet while a game is fullscreen"),
     switch("desktop", "Clock", settings::CLOCK_ENABLED, "Desktop clock"),
     choice("desktop", "Clock", settings::CLOCK_FACE, "Face", &[("pixel", "Pixel"), ("gooey", "Gooey"), ("serif", "Serif")]),
     choice("desktop", "Clock", settings::CLOCK_WIDTH, "Digits", &[("wide", "Wide"), ("narrow", "Narrow")]),

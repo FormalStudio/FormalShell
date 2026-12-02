@@ -163,6 +163,7 @@
 --render
 --screensaver
 --screensaver-inhibit
+--game-quiet
 --screenshot
 --scroll-pacing
 --share

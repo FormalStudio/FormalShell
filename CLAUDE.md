@@ -781,6 +781,17 @@ committed outputs as JSON, which `dev/remote.sh`, `dev/vm.sh` and
   populated view of it on
   a rig with no battery; `--panel power` proves the honest "No power
   sources" state.
+- `game_quiet.sh` `--game-quiet`: a game having the screen
+  (`services/game.rs`) over a foot window of app id `steam_app_1`, focused
+  and made fullscreen, with a 10s screensaver timeout: `game status`
+  playing, a normal notify-send in the pending tier with no toast and a
+  critical one toasting (`debug dump`'s `toasts`), `caffeinate status`
+  holding the inhibitor for the game by its title; fullscreen unset, not
+  playing, the holder gone and a normal arrival toasting again. Then one
+  `SimulateUserActivity` on the shell's `org.freedesktop.ScreenSaver`
+  holding the inhibitor as `user activity`, the session not idle past the
+  timeout, the holder gone 60s on, and the seconds from that release to
+  the screensaver printed.
 - `glass_behind.sh` `--glass-behind`: the shipped layer rules from
   `docs/examples/hyprland/formalshell.lua` loaded and blur turned on, the
   launcher, the audio panel, the notification centre, the volume OSD, the

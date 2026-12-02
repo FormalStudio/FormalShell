@@ -30,6 +30,7 @@ pub mod cover;
 pub mod devices;
 pub mod display;
 pub mod earth;
+pub mod game;
 pub mod http;
 pub mod icons;
 pub mod inhibit;
@@ -153,6 +154,7 @@ pub fn react(store: &Store, topic: Topic) -> Option<Diff> {
             None
         }
         Topic::Config => {
+            quiet_in_games(store);
             mackeys::sync(store);
             lights_palette(store);
             lyrics::sync(&store.media, &store.config, &store.lyrics);
@@ -179,6 +181,7 @@ pub fn react(store: &Store, topic: Topic) -> Option<Diff> {
             None
         }
         Topic::Compositor => {
+            quiet_in_games(store);
             appmenu::follow(store);
             appmenu::tag(store);
             mackeys::sync(store);
@@ -204,6 +207,10 @@ pub fn react(store: &Store, topic: Topic) -> Option<Diff> {
         | Topic::Logind => battery::check(store),
         _ => None,
     }
+}
+
+fn quiet_in_games(store: &Store) {
+    notifications::quiet_in_games(crate::settings::QUIET_IN_GAMES.get(&store.config) && game::playing(&store.compositor.snapshot).is_some());
 }
 
 /// The theme's primary as the keyboard lights' wallpaper colour.

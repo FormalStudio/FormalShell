@@ -1,7 +1,7 @@
 //! What caffeinate reads as: the toggle, the surface holding the Wayland
 //! idle inhibitor, the session's idle state off ext-idle-notify, and the
 //! `org.freedesktop.ScreenSaver` cookies (`services/inhibit.rs`) holding the
-//! same inhibitor. The UI thread owns the first three (they are Wayland
+//! same inhibitor, as a game with the screen does (`services/game.rs`). The UI thread owns the first three (they are Wayland
 //! objects and events), so the slice is written from there and read by the
 //! indicators cell.
 
@@ -58,10 +58,12 @@ impl State {
         self.active || !self.holders.is_empty()
     }
 
-    /// The IPC `status` reply.
-    pub fn status(&self) -> serde_json::Value {
-        let holders: Vec<_> =
-            self.holders.iter().map(|h| json!({"app": h.app, "reason": h.reason, "sender": h.sender})).collect();
+    /// The IPC `status` reply, the game that has the screen
+    /// (`services/game.rs`) listed first among the holders.
+    pub fn status(&self, game: Option<&str>) -> serde_json::Value {
+        let game = game.map(|name| json!({"app": name, "reason": "game", "sender": ""}));
+        let cookies = self.holders.iter().map(|h| json!({"app": h.app, "reason": h.reason, "sender": h.sender}));
+        let holders: Vec<_> = game.into_iter().chain(cookies).collect();
         json!({"active": self.active, "inhibiting": self.inhibiting, "isIdle": self.idle, "holders": holders})
     }
 }
@@ -73,10 +75,10 @@ mod tests {
     #[test]
     fn status_reads_like_the_golden_reply() {
         let mut s = State::default();
-        assert_eq!(s.status().to_string(), r#"{"active":false,"inhibiting":false,"isIdle":false,"holders":[]}"#);
+        assert_eq!(s.status(None).to_string(), r#"{"active":false,"inhibiting":false,"isIdle":false,"holders":[]}"#);
         assert!(s.apply(Diff::Active(true)));
         assert!(!s.apply(Diff::Active(true)));
-        assert_eq!(s.status().to_string(), r#"{"active":true,"inhibiting":false,"isIdle":false,"holders":[]}"#);
+        assert_eq!(s.status(None).to_string(), r#"{"active":true,"inhibiting":false,"isIdle":false,"holders":[]}"#);
     }
 
     #[test]
@@ -87,8 +89,12 @@ mod tests {
         assert!(!s.apply(Diff::Holders(vec![h])));
         assert!(s.held() && !s.active);
         assert_eq!(
-            s.status().to_string(),
+            s.status(None).to_string(),
             r#"{"active":false,"inhibiting":false,"isIdle":false,"holders":[{"app":"Steam","reason":"game","sender":":1.5"}]}"#
+        );
+        assert_eq!(
+            s.status(Some("Hades")).to_string(),
+            r#"{"active":false,"inhibiting":false,"isIdle":false,"holders":[{"app":"Hades","reason":"game","sender":""},{"app":"Steam","reason":"game","sender":":1.5"}]}"#
         );
         assert!(s.apply(Diff::Holders(vec![])));
         assert!(!s.held());

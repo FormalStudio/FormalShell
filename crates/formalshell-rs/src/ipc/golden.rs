@@ -57,6 +57,7 @@ fn fixture(name: &str) -> Reply {
             Ok(super::radio::snapshot(&tuned, &crate::surfaces::atlas::Atlas::default()))
         }
         "notifications" => Ok(notifications::status(&notifications::State::default(), (0.0, 0.0, false))),
+        "no game" => Ok(crate::services::game::status(&crate::services::compositor::Snapshot::default())),
         other => panic!("no fixture {other}"),
     }
 }

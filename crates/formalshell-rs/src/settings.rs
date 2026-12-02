@@ -135,6 +135,7 @@ pub const LAYOUT: Word = Word::new("layout", "bar");
 pub const BAR_POSITION: Word = Word::new("bar.position", "top");
 pub const BAR_STYLE: Word = Word::new("bar.style", "transparent");
 pub const NOTIFICATIONS_POSITION: Word = Word::new("notifications.position", "bottom-right");
+pub const QUIET_IN_GAMES: Flag = Flag::new("notifications.quietInGames", true);
 pub const HIDE_CHROME: Flag = Flag::new("fullscreen.hideChrome", true);
 pub const GTK_THEME: Word = Word::new("gtk.theme", "");
 pub const GTK_THEME_DARK: Word = Word::new("gtk.themeDark", "");

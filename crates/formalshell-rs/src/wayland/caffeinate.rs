@@ -1,8 +1,8 @@
 //! Caffeinate:
-//! while the toggle is on or a ScreenSaver cookie is live, a 1px transparent
-//! layer surface of its own holds a Wayland idle inhibitor, and an
-//! ext-idle-notify listener that respects inhibitors reports whether the
-//! session went idle. The surface is its own
+//! while the toggle is on, a ScreenSaver cookie is live or a game has the
+//! screen, a 1px transparent layer surface of its own holds a Wayland idle
+//! inhibitor, and an ext-idle-notify listener that respects inhibitors
+//! reports whether the session went idle. The surface is its own
 //! rather than the bar's because the bar unmaps under a fullscreen window,
 //! and it keeps its default input region because Hyprland only counts a
 //! mapped layer surface that accepts input.
@@ -131,10 +131,10 @@ impl App {
         self.caffeinate_diff(Diff::Active(on));
     }
 
-    /// Run on every caffeinate change: the toggle and the cookies share one
-    /// inhibitor.
+    /// Run on every caffeinate and compositor change: the toggle, the
+    /// cookies and a game with the screen share one inhibitor.
     pub(super) fn hold_inhibitor(&mut self) {
-        let want = self.store.caffeinate.held();
+        let want = self.store.caffeinate.held() || crate::services::game::playing(&self.store.compositor.snapshot).is_some();
         let held = self.caffeinate.held.is_some();
         if want && !held {
             self.hold_surface();

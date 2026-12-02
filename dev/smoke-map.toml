@@ -687,11 +687,21 @@ runs = ["--screensaver", "--idle", "--caffeinate"]
 
 [[rule]]
 paths = ["crates/formalshell-rs/src/services/caffeinate.rs", "crates/formalshell-rs/src/wayland/caffeinate.rs", "crates/formalshell-rs/src/ipc/caffeinate.rs"]
-runs = ["--caffeinate", "--screensaver-inhibit"]
+runs = ["--caffeinate", "--screensaver-inhibit", "--game-quiet"]
 
 [[rule]]
 paths = ["crates/formalshell-rs/src/services/inhibit.rs"]
-runs = ["--screensaver-inhibit"]
+runs = ["--screensaver-inhibit", "--game-quiet"]
+
+# The game that has the screen, off the backends' window facts
+[[rule]]
+paths = [
+  "crates/formalshell-rs/src/services/game.rs",
+  "crates/formalshell-rs/src/ipc/game.rs",
+  "crates/formalshell-rs/src/services/compositor/hyprland/model.rs",
+  "crates/formalshell-rs/src/services/compositor/shoji/model.rs",
+]
+runs = ["--game-quiet"]
 
 [[rule]]
 paths = ["crates/formalshell-rs/src/services/polkit.rs", "crates/formalshell-rs/src/wayland/polkit.rs"]

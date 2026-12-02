@@ -142,6 +142,8 @@ target caffeinate
   function enable(): string
   function disable(): string
   function status(): string
+target game
+  function status(): string
 target headset
   function dismiss(): string
 target gallery

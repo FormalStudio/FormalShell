@@ -22,7 +22,8 @@ fn disable(app: &mut App, _: &[Value]) -> Reply {
 }
 
 fn status(app: &mut App, _: &[Value]) -> Reply {
-    Ok(app.store.caffeinate.status())
+    let game = crate::services::game::playing(&app.store.compositor.snapshot);
+    Ok(app.store.caffeinate.status(game.as_ref().map(|g| g.name())))
 }
 
 pub fn target() -> Target<App> {

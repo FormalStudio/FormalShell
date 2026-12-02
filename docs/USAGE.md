@@ -1920,6 +1920,19 @@ its own timeout, each member expires on its own clock, and its sender still
 gets told when it closes. Hovering a grouped card pauses every member, and
 dismissing it dismisses all of them.
 
+### Quiet in games
+
+While a game has the screen (see [Games](#games)), a notification that is
+not critical lands in the centre's pending tier with no toast, as an
+iPhone Focus arrival does. Critical ones still toast, as do reminders and
+the Activity cards. Do not disturb is left as it was, and nothing is
+replayed when the game ends: the bell carries the count. On by default.
+
+```jsonc
+// ~/.config/formalshell/settings.json
+{ "notifications": { "quietInGames": false } }
+```
+
 ### DND
 
 The bypass is narrow: only `urgency: critical` notifications sent by the
@@ -3592,6 +3605,34 @@ fs caffeinate status   # {"active":…,"inhibiting":…,"isIdle":…}
 
 `inhibiting` is true once the inhibitor's surface is mapped and the
 compositor has been asked to honour it.
+
+The shell also holds the inhibitor on its own, without the toggle and
+without the bar's glyph, in three cases, each listed in `holders`:
+
+- An app holding a cookie on the shell's `org.freedesktop.ScreenSaver`
+  (`Inhibit`), the way a video player or SDL does, until it calls
+  `UnInhibit` or leaves the bus.
+- A call to `SimulateUserActivity` on the same name, for 60 seconds from
+  the last call (`reason` `user activity`). Steam sends it on controller
+  input, which never reaches the compositor's seat.
+- A game that has the screen (see [Games](#games)), named by its title
+  (`reason` `game`) for as long as it does.
+
+### Games
+
+A game has the screen while its window is focused and fullscreen (or
+covers its output) and its content is a game: the compositor's own word
+for it (Hyprland's `contentType`, FormalWM's `content`), else an app id
+of `steam_app_<n>`, `steam_proton` or `gamescope`. A fullscreen video is
+not a game.
+
+```sh
+fs game status   # {"playing":true,"appId":"steam_app_1091500","title":"…","output":"DP-1"}
+```
+
+While a game has the screen the session stays awake (above) and,
+under `notifications.quietInGames`, notifications go quiet (see
+[Quiet in games](#quiet-in-games)).
 
 ## Hot corners
 

@@ -1839,10 +1839,10 @@ impl Owner for Caffeinate {
     }
 
     fn reads(&self, _: &App, topic: Topic) -> bool {
-        topic == Topic::Caffeinate
+        matches!(topic, Topic::Caffeinate | Topic::Compositor)
     }
 
-    /// The toggle and the cookies share its one inhibitor surface.
+    /// The toggle, the cookies and a game share its one inhibitor surface.
     fn changed(&self, app: &mut App, _: Topic) {
         app.hold_inhibitor();
     }
