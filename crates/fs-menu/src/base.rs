@@ -25,6 +25,8 @@ pub struct BaseInputs {
     pub share: Option<ShareInputs>,
     /// Each launcher plugin's mode, `(route id, name)`.
     pub plugin_modes: Vec<(String, String)>,
+    /// Steam or Heroic is installed: the games route.
+    pub games: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -54,6 +56,9 @@ pub fn base_tree(defaults: Entries, inputs: &BaseInputs, user: &Entries) -> Tree
         }
     }
     for (k, v) in providers::ipad_entries(inputs.ipad) {
+        merged.insert(k, v);
+    }
+    for (k, v) in providers::games_entries(inputs.games) {
         merged.insert(k, v);
     }
     if let Some(sh) = &inputs.share {

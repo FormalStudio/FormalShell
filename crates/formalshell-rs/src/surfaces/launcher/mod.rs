@@ -1492,6 +1492,7 @@ impl Model {
         self.ask(Request::Index(Ask::Conds(conds)));
         self.ask(Request::Index(Ask::Binds));
         self.ask(Request::Index(Ask::Files));
+        self.ask(Request::Index(Ask::Games));
         let paths: Vec<String> = store.state.data.picks.iter().filter_map(|r| match SubjectId::parse(&r.id) { SubjectId::File(path) => Some(path), _ => None }).collect();
         if !paths.is_empty() {
             self.ask(Request::Index(Ask::Stat(paths)));

@@ -152,7 +152,7 @@ paths = [
   "crates/fs-menu/src/providers/apps.rs",
   "crates/fs-menu/src/icons.rs",
 ]
-runs = ["--menu", "--app-grid", "--app-install", "--grid-relaunch", "--menu-rows", "--menu-resize", "--menu-emerge", "--menu-morph", "--launcher-abbrev", "--launcher-modes", "--launcher-actions", "--launcher-mouse", "--launcher-overflow", "--launcher-preview", "--launcher-install", "--menu-hover", "--plugins", "--menu-budget", "--glass-behind", "--glass-behind --no-morph", "--launcher-density", "--launcher-apps"]
+runs = ["--menu", "--app-grid", "--app-install", "--grid-relaunch", "--menu-rows", "--menu-resize", "--menu-emerge", "--menu-morph", "--launcher-abbrev", "--launcher-modes", "--launcher-actions", "--launcher-mouse", "--launcher-overflow", "--launcher-preview", "--launcher-install", "--menu-hover", "--plugins", "--menu-budget", "--glass-behind", "--glass-behind --no-morph", "--launcher-density", "--launcher-apps", "--games"]
 
 # Install mode and the sidebar's Software card: fspec as the package manager
 [[rule]]
@@ -702,6 +702,11 @@ paths = [
   "crates/formalshell-rs/src/services/compositor/shoji/model.rs",
 ]
 runs = ["--game-quiet"]
+
+# Games in the launcher, launched with feedback
+[[rule]]
+paths = ["crates/fs-menu/src/providers/games.rs", "crates/formalshell-rs/src/services/launch.rs"]
+runs = ["--games", "--launch", "--menu"]
 
 [[rule]]
 paths = ["crates/formalshell-rs/src/services/polkit.rs", "crates/formalshell-rs/src/wayland/polkit.rs"]

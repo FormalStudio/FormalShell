@@ -1654,6 +1654,22 @@ included set, the search field filtering by title and file name, Enter setting
 the wallpaper. `picker summon` and
 `menu summon wallpaper` land in the same place.
 
+**Games** (`menu summon games`) lists the installed games of Steam and
+Heroic, most recently played first, and every game is also a row in the
+root search. Steam's come from each library in `libraryfolders.vdf` and
+its `appmanifest_*.acf` files, fully installed only, with Proton, the
+Steam Linux Runtimes and the Steamworks redistributables left out; Heroic's
+from Legendary's `installed.json` (Epic) and `gog_store/installed.json`
+(GOG, titled off `store_cache/gog_library.json`). The native and Flatpak
+installs of both are read. A row carries Steam's or Heroic's own picture
+and runs `steam steam://rungameid/<id>` or `xdg-open
+heroic://launch?appName=<app>&runner=<runner>`. A Steam game waits for its
+`steam_app_<id>` window with launch feedback in Activity; Heroic's window
+class is not known up front, so its launches carry none. A game you
+already have a desktop entry for (one running `steam://rungameid/<id>`) is
+listed once, as that entry, which gains the game's window class. With
+neither Steam nor Heroic installed there is no Games mode.
+
 **Panels** lists one row per panel and Enter opens it, so a panel stays
 reachable with its bar cell left out. **Tray** does the same for live
 StatusNotifierItems, Enter taking the action a left click on the item would.

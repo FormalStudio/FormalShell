@@ -1118,7 +1118,13 @@ impl App {
     /// holds reads.
     pub(super) fn launcher_changed(&mut self, topic: Topic) {
         match topic {
-            Topic::Menu => self.launcher_store_changed(),
+            Topic::Menu => {
+                // The games route comes and goes with Steam and Heroic.
+                if self.launch.buttons.as_ref().is_some_and(|b| b.games != self.store.menu.games_installed()) {
+                    self.launcher_inputs();
+                }
+                self.launcher_store_changed();
+            }
             Topic::Packages => {
                 self.launcher.owner_answer(&self.store);
                 self.launcher_store_changed();
@@ -1558,6 +1564,7 @@ impl App {
                 })
             },
             plugin_modes: index::plugin_modes(&self.store),
+            games: self.store.menu.games_installed(),
         };
         // Nothing publishes the menu until a Mac app is focused, and its
         // route wants its note before that.

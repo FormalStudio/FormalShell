@@ -158,6 +158,12 @@ impl State {
     pub fn nodes(&self) -> &indexmap::IndexMap<String, Node> {
         &self.tree.nodes
     }
+
+    /// Steam or Heroic is installed: the games source has rows, a note at
+    /// least.
+    pub fn games_installed(&self) -> bool {
+        self.sources.get(&Provider::Games).is_some_and(|rows| !rows.is_empty())
+    }
 }
 
 /// Every `@ipc:` call on `nodes` checked against what answers it
@@ -237,6 +243,8 @@ pub enum Ask {
     /// Icon files by absolute path, for rows that are no desktop entry (a
     /// catalog's package icon).
     Icons(Vec<String>),
+    /// The games source again, off Steam's and Heroic's files.
+    Games,
 }
 
 /// Seeded with the warm-up asks as it is made, so an ask sent before `run`
@@ -245,7 +253,7 @@ pub enum Ask {
 /// state.json yet.
 static ASK: LazyLock<(async_channel::Sender<Ask>, async_channel::Receiver<Ask>)> = LazyLock::new(|| {
     let (tx, rx) = async_channel::unbounded();
-    for a in [Ask::Base(BaseInputs::default()), Ask::Apps(Vec::new()), Ask::Emoji, Ask::Files] {
+    for a in [Ask::Base(BaseInputs::default()), Ask::Apps(Vec::new()), Ask::Emoji, Ask::Files, Ask::Games] {
         let _ = tx.try_send(a);
     }
     (tx, rx)
@@ -350,6 +358,16 @@ async fn run(ctx: Ctx) {
             Ask::Emoji => {
                 if let Some(index) = ctx.pool().run(|| fs_menu::providers::EmojiIndex::new(fs_menu::providers::parse_emoji_dataset(fs_menu::base::EMOJI))).await {
                     ctx.publish(store::Diff::Menu(Diff::Emoji(Arc::new(index))));
+                }
+            }
+            Ask::Games => {
+                let scan = scan.clone();
+                if let Some((rows, icons, exec)) = ctx.pool().run(move || scan.lock().unwrap().games(scale)).await {
+                    ctx.publish(store::Diff::Menu(Diff::Exec(exec)));
+                    ctx.publish(store::Diff::Menu(Diff::Source(Provider::Games, rows)));
+                    if !icons.is_empty() {
+                        ctx.publish(store::Diff::Menu(Diff::Icons(icons)));
+                    }
                 }
             }
             Ask::Files => {
@@ -514,12 +532,14 @@ fn peek(path: &str) -> Peeked {
     Peeked { size: Some(meta.len()), modified, peek }
 }
 
-/// The desktop entries and the icons already decoded, kept across asks.
+/// The desktop entries, the games and the icons already decoded, kept
+/// across asks.
 #[derive(Default)]
 struct Scan {
     stamp: Vec<Option<SystemTime>>,
     scanned: bool,
     entries: Vec<appicon::Launchable>,
+    games: Vec<fs_menu::providers::Game>,
     icon_of: HashMap<String, String>,
     decoded: HashSet<String>,
     /// The scale the icons were decoded for: the launcher's output's, the
@@ -547,7 +567,7 @@ impl Scan {
                 name: l.entry.name.clone(),
                 icon: l.entry.icon.clone(),
                 generic_name: l.entry.generic_name.clone(),
-                startup_class: l.entry.startup_class.clone(),
+                startup_class: startup_class(l),
                 path: l.path.to_string_lossy().into_owned(),
                 actions: l.actions.iter().map(|a| (a.key.clone(), a.name.clone())).collect(),
                 bundle_id: l.bundle_id.clone(),
@@ -571,6 +591,35 @@ impl Scan {
         let rows = providers::apps_provider(&entries, Some(&|n: &str| (cell.borrow_mut())(n)), launches, crate::runtime::now_ms() as f64);
         let paths: Vec<String> = rows.iter().map(|r| r.icon_source.clone()).collect();
         let fresh = self.icons(&paths, scale);
+        (rows, fresh, self.exec())
+    }
+
+    /// The games route's rows, none while neither Steam nor Heroic is
+    /// installed, less the games a desktop entry already launches.
+    fn games(&mut self, scale: f64) -> (Vec<Node>, Vec<Icon>, Exec) {
+        let homes = fs_menu::providers::Homes { home: crate::paths::home(), data: crate::paths::data(), config: crate::paths::config() };
+        let library = fs_menu::providers::read_games(&homes);
+        self.games = library.games;
+        if !library.installed {
+            return (Vec::new(), Vec::new(), self.exec());
+        }
+        let shortcuts: HashSet<String> = self.entries.iter().filter_map(|l| fs_menu::providers::launched_game(&l.entry.command)).collect();
+        let px = crate::scene::pixels_at(f64::from(ICON_EXTENT), scale);
+        let icon_of = std::cell::RefCell::new(&mut self.icon_of);
+        let resolve = |name: &str| -> String {
+            icon_of
+                .borrow_mut()
+                .entry(name.to_owned())
+                .or_insert_with(|| icons::lookup(name, "", px).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
+                .clone()
+        };
+        let rows = fs_menu::providers::games_rows(&self.games, &shortcuts, &resolve);
+        let paths: Vec<String> = rows.iter().map(|r| r.icon_source.clone()).collect();
+        let fresh = self.icons(&paths, scale);
+        (rows, fresh, self.exec())
+    }
+
+    fn exec(&self) -> Exec {
         let mut exec = Exec::default();
         for l in &self.entries {
             exec.apps.insert(l.entry.id.clone(), l.entry.command.clone());
@@ -578,7 +627,10 @@ impl Scan {
                 exec.actions.insert((l.entry.id.clone(), a.key.clone()), a.command.clone());
             }
         }
-        (rows, fresh, exec)
+        for g in &self.games {
+            exec.games.insert(g.id.clone(), g.argv.clone());
+        }
+        exec
     }
 
     /// Each path not decoded yet, at the cell's and the row's size, at the
@@ -597,12 +649,23 @@ impl Scan {
     }
 }
 
-/// Each desktop entry's `Exec` argv by entry id, and each of its
-/// `[Desktop Action]`s' by entry id and action key.
+/// Each desktop entry's `Exec` argv by entry id, each of its
+/// `[Desktop Action]`s' by entry id and action key, and each game's launch
+/// by its row's id.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Exec {
     pub apps: HashMap<String, Vec<String>>,
     pub actions: HashMap<(String, String), Vec<String>>,
+    pub games: HashMap<String, Vec<String>>,
+}
+
+/// An entry's own `StartupWMClass`, else for a Steam shortcut the class its
+/// game's window maps with, so its row finds that window.
+fn startup_class(l: &appicon::Launchable) -> String {
+    if !l.entry.startup_class.is_empty() {
+        return l.entry.startup_class.clone();
+    }
+    fs_menu::providers::launched_game(&l.entry.command).filter(|id| id.starts_with("steam_app_")).unwrap_or_default()
 }
 
 /// Desktop entries installed or removed while the shell runs reach the
@@ -882,6 +945,7 @@ mod tests {
             buttons: fs_menu::base::power_buttons(&json!([{"label": "Hibernate", "command": "systemctl hibernate"}, {"label": "Sleep", "command": "@ipc:power.suspend"}])),
             lights: Some(vec![LightEffect { id: "static".into(), label: "Static".into() }]),
             ipad: true,
+            games: true,
             share: Some(ShareInputs {
                 installed: true,
                 peers: vec!["phone".into()],

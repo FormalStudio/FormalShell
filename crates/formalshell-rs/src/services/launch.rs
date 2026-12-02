@@ -130,8 +130,11 @@ fn uwsm() -> bool {
 }
 
 /// Proc.appLaunch: under uwsm a plain entry goes by its id, so uwsm reads
-/// its Exec line; everything else runs its own argv.
+/// its Exec line; everything else, a game included, runs its own argv.
 pub fn app_argv(menu: &MenuState, id: &str) -> Option<Vec<String>> {
+    if let Some(game) = menu.exec.games.get(id).filter(|c| !c.is_empty()) {
+        return Some(scoped(game));
+    }
     let command = menu.exec.apps.get(id).filter(|c| !c.is_empty())?;
     let plain = id.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') && id.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
     if uwsm() && plain {
@@ -172,12 +175,16 @@ pub fn open(store: &Store, id: &str) {
 
 /// Spawns `argv`, which starts desktop entry `id`, its launch shown until a
 /// new window of it maps. An id the launcher's tree does not hold has no
-/// window to wait on, so its spawn shows nothing. Nor does a running Mac
-/// app's: a Mac app is one instance, and what a second launch hands it may
-/// land in a window it already has.
+/// window to wait on, so its spawn shows nothing, and nor does a game whose
+/// window class nothing names (Heroic's). Nor does a running Mac app's: a
+/// Mac app is one instance, and what a second launch hands it may land in a
+/// window it already has.
 pub fn spawn(store: &Store, id: &str, argv: &[String]) {
     compositor::spawn(argv);
     let Some(entry) = entry(store, id) else { return };
+    if entry.startup_class.is_empty() && store.menu.exec.games.contains_key(id) {
+        return;
+    }
     let before = match_windows(Some(&entry), &store.compositor.snapshot.windows);
     if !entry.bundle_id.is_empty() && !before.is_empty() {
         return;

@@ -106,11 +106,12 @@ pub enum Provider {
     Gpu,
     Clipssh,
     ShareHistory,
+    Games,
     Plugin(String),
 }
 
 impl Provider {
-    const NAMED: [(Provider, &'static str); 23] = [
+    const NAMED: [(Provider, &'static str); 24] = [
         (Provider::Apps, "apps"),
         (Provider::AppMenu, "appMenu"),
         (Provider::Clipboard, "clipboard"),
@@ -134,6 +135,7 @@ impl Provider {
         (Provider::Gpu, "gpu"),
         (Provider::Clipssh, "clipssh"),
         (Provider::ShareHistory, "shareHistory"),
+        (Provider::Games, "games"),
     ];
 
     pub fn as_str(&self) -> &str {
