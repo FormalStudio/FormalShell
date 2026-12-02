@@ -48,6 +48,7 @@
 --capture-thumb --light
 --capture-annotate
 --capture-annotate --light
+--capture-window
 --center
 --chevron
 --chevron-quiet

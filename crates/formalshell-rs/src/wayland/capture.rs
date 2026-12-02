@@ -6,13 +6,16 @@
 //! uses the handle's own list identifier as the window id. Either way a
 //! thumbnail is asked for by the same opaque id every other surface carries.
 //!
-//! Only four owners ever hold one (the switcher and the Spaces preview, the
+//! Only five owners ever hold one (the switcher and the Spaces preview, the
 //! capture exception in the 2026-10-06 spec, the launcher's preview pane,
-//! launcher spec §7, and the overview, its 2026-10-31 spec), and only while
-//! their card is up: dropping an owner's set destroys every frame, session
-//! and source it held. The pane holds one window's single frame, and only
-//! while it shows that window. A frame lands in a wl_shm buffer, is copied out and fitted to the
-//! size the owner draws on the blocking pool, and comes back as a `Bitmap`.
+//! launcher spec §7, the overview, its 2026-10-31 spec, and a window shot,
+//! the 2026-12-02 capture spec §3), and only while their card is up or
+//! their shot is in flight: dropping an owner's set destroys every frame,
+//! session and source it held. The pane holds one window's single frame,
+//! and only while it shows that window; a shot holds one at the window's
+//! own size until it is written. A frame lands in a wl_shm buffer, is
+//! copied out and fitted to the size the owner draws on the blocking pool,
+//! and comes back as a `Bitmap`.
 
 
 use calloop::channel::{self, Event as ChannelEvent, Sender};
@@ -73,14 +76,17 @@ pub enum Owner {
     Preview,
     Launcher,
     Overview,
+    /// A window shot: one frame at the buffer's own size.
+    Shot,
 }
 
 struct Thumb {
     owner: Owner,
     id: WindowId,
     key: u64,
-    /// The device pixels the owner draws it at, on a surface at `scale`.
-    size: (u32, u32),
+    /// The device pixels the owner draws it at, on a surface at `scale`;
+    /// none for the buffer's own size.
+    size: Option<(u32, u32)>,
     scale: f64,
     live: bool,
     source: Option<ExtImageCaptureSourceV1>,
@@ -133,6 +139,8 @@ pub struct Capture {
     pool: Option<SlotPool>,
     landed: Option<Sender<Landed>>,
     next_key: u64,
+    /// `debug windowFrames false`: no frame of any window is offered.
+    frames_off: bool,
 }
 
 impl Capture {
@@ -147,6 +155,7 @@ impl Capture {
             pool: None,
             landed: None,
             next_key: 0,
+            frames_off: false,
         }
     }
 
@@ -176,7 +185,7 @@ impl App {
     pub fn capture_set(&mut self, owner: Owner, wants: &[(WindowId, (u32, u32))], live: bool, scale: f64) {
         self.thumbnails.thumbs.retain(|t| t.owner != owner || wants.iter().any(|(id, _)| *id == t.id));
         for (id, size) in wants {
-            let size = (crate::scene::pixels_at(f64::from(size.0), scale), crate::scene::pixels_at(f64::from(size.1), scale));
+            let size = (owner != Owner::Shot).then(|| (crate::scene::pixels_at(f64::from(size.0), scale), crate::scene::pixels_at(f64::from(size.1), scale)));
             if let Some(t) = self.thumbnails.thumbs.iter_mut().find(|t| t.owner == owner && t.id == *id) {
                 t.size = size;
                 t.scale = scale;
@@ -240,7 +249,19 @@ impl App {
             "spaces": self.capture_sessions(Owner::Preview),
             "launcher": self.capture_sessions(Owner::Launcher),
             "overview": self.capture_sessions(Owner::Overview),
+            "shot": self.capture_sessions(Owner::Shot),
         })
+    }
+
+    /// Whether a frame of `id` can be asked for at all: the compositor has
+    /// both protocols and a handle for the window.
+    pub fn capture_can(&self, id: &WindowId) -> bool {
+        let c = &self.thumbnails;
+        !c.frames_off && c.sources.is_some() && c.copy.is_some() && c.handle_for(id).is_some()
+    }
+
+    pub fn set_window_frames(&mut self, on: bool) {
+        self.thumbnails.frames_off = !on;
     }
 
     /// A source and a session for a thumbnail whose window has a handle
@@ -297,7 +318,7 @@ impl App {
         let Some(canvas) = buffer.canvas(pool) else { return };
         let pixels = canvas[..(w * h * 4) as usize].to_vec();
         let opaque = format == wl_shm::Format::Xrgb8888;
-        let (size, scale) = (t.size, t.scale);
+        let (size, scale) = (t.size.unwrap_or((w, h)), t.scale);
         if c.landed.is_none() {
             let (tx, rx) = channel::channel::<Landed>();
             let _ = self.handle.insert_source(rx, |event, _, app: &mut App| {
@@ -406,7 +427,11 @@ impl Dispatch2<ExtImageCopyCaptureFrameV1, App> for ThumbKey {
                         let owner = t.owner;
                         app.thumbs_changed(owner);
                     }
-                    _ => t.want = false,
+                    _ => {
+                        t.want = false;
+                        let owner = t.owner;
+                        app.thumbs_changed(owner);
+                    }
                 }
             }
             _ => {}

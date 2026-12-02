@@ -9,8 +9,9 @@
 # - a drag from the bar's corner into the window: the file the drag's size
 #   at the output's scale, and the same pixels as a frame grim took of the
 #   screen before the overlay opened (the crop comes off the freeze);
-# - a click on the fixture window: its box; a click on the bar's strip,
-#   where no window is: the whole output, at the monitor's own size;
+# - a click on the fixture window: its box (`screenshot.windowShadow` off,
+#   the frame bare); a click on the bar's strip, where no window is: the
+#   whole output, at the monitor's own size;
 # - the wheel walking the windows top first under the stale audit, the
 #   focused one first, holding at the end, and a move back over a window
 #   leaving the walk; Escape cancelling with no file;
@@ -40,6 +41,7 @@ leg_capture_fixture_window=keep
 
 leg_capture_fixture() {
   # Software rendering has no GPU buffer for wf-recorder to import.
+  settings_pin '.screenshot.windowShadow = false'
   if ! leg_on record; then
     settings_pin '.recording.noDmabuf = true'
   fi

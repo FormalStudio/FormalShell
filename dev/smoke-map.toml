@@ -422,7 +422,7 @@ runs = ["--switcher", "--switcher-keys", "--switcher-off", "--anim-pacing"]
 
 [[rule]]
 paths = ["crates/formalshell-rs/src/wayland/capture.rs", "crates/formalshell-rs/src/wayland/preview.rs", "crates/formalshell-rs/src/surfaces/panel/workspace_preview.rs", "crates/formalshell-rs/src/surfaces/panel/workspace_preview/strip.rs"]
-runs = ["--switcher", "--switcher-keys", "--spaces", "--launcher-preview"]
+runs = ["--switcher", "--switcher-keys", "--spaces", "--launcher-preview", "--capture-window"]
 
 # Panels
 [[rule]]
@@ -745,7 +745,7 @@ runs = ["--lights"]
 # Capture, recording, console
 [[rule]]
 paths = ["crates/formalshell-rs/src/surfaces/capture/**", "crates/formalshell-rs/src/wayland/capture_host.rs", "crates/formalshell-rs/src/wayland/capture_host/**", "crates/formalshell-rs/src/wayland/region.rs", "crates/formalshell-rs/src/services/capture.rs", "crates/formalshell-rs/src/ipc/capture.rs", "crates/formalshell-rs/src/ipc/screenshot.rs", "crates/formalshell-rs/src/wayland/capture_edit.rs", "crates/fs-system/src/capture/**"]
-runs = ["--capture", "--capture --light", "--capture-thumb", "--capture-annotate", "--capture-annotate --light", "--screenshot", "--ocr"]
+runs = ["--capture", "--capture --light", "--capture-thumb", "--capture-annotate", "--capture-annotate --light", "--capture-window", "--screenshot", "--ocr"]
 
 [[rule]]
 paths = ["crates/formalshell-rs/src/surfaces/thumb.rs", "crates/formalshell-rs/src/wayland/thumb.rs"]

@@ -31,6 +31,7 @@ pub fn target() -> Target<App> {
             Function { name: "r0Panel", params: &[("action", Type::String)], ret: Type::String, call: r0_panel },
             Function { name: "r0Scrim", params: &[("on", Type::Bool)], ret: Type::String, call: r0_scrim },
             Function { name: "r0Cast", params: &[("on", Type::Bool)], ret: Type::String, call: r0_cast },
+            Function { name: "windowFrames", params: &[("on", Type::Bool)], ret: Type::String, call: window_frames },
         ],
     }
 }
@@ -226,4 +227,12 @@ fn render() -> serde_json::Value {
 
 fn badges(by: &std::collections::BTreeMap<String, fs_info::agents::Badge>) -> std::collections::BTreeMap<&str, &'static str> {
     by.iter().map(|(k, b)| (k.as_str(), b.as_str())).collect()
+}
+
+/// Off, the compositor reads as giving no window frames at all, so a
+/// window shot takes its fallback: the path a compositor without the
+/// capture protocols, or without a handle for the window, takes.
+fn window_frames(app: &mut App, args: &[Value]) -> Reply {
+    app.set_window_frames(args[0].bool());
+    ok()
 }

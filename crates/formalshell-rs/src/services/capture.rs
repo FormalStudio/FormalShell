@@ -232,17 +232,20 @@ pub struct Export {
     pub crop: (i32, i32, i32, i32),
     pub pieces: Vec<crate::surfaces::capture::marks::Piece>,
     pub dest: String,
+    /// A window shot's cast, in the picture's pixels; `crop` already
+    /// carries its margin.
+    pub shadow: Vec<crate::scene::Cast>,
 }
 
 /// Draws and writes an [`Export`] on the pool, landing as
 /// [`Event::Cropped`].
 pub fn export(ctx: &Ctx, generation: u64, export: Export) {
-    let Export { base, crop, pieces, dest } = export;
+    let Export { base, crop, pieces, dest, shadow } = export;
     let job = ctx.pool().run(move || -> Result<String, String> {
         if crop.2 <= crop.0 || crop.3 <= crop.1 {
             return Err("the selection is empty".into());
         }
-        let (w, h, px) = crate::surfaces::capture::marks::render(&base, crop, &pieces);
+        let (w, h, px) = crate::surfaces::capture::marks::render(&base, crop, &pieces, &shadow);
         let img = image::RgbaImage::from_raw(w, h, px).ok_or("the picture did not draw")?;
         if let Some(dir) = std::path::Path::new(&dest).parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;

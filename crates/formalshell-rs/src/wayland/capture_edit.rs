@@ -53,6 +53,15 @@ pub struct FileEdit {
     /// Space held: a left drag pans.
     space: bool,
     wheel: f64,
+    /// A window shot's frame rather than a file: Done, Save and Copy go
+    /// through the shot's output step and Cancel cancels the shot.
+    shot: bool,
+}
+
+impl FileEdit {
+    fn new(path: String, generation: u64, output: String, shot: bool) -> Self {
+        Self { path, editor: None, view: View::default(), generation, surface: None, sheet: FileSheet::new(1, 1), output, dirty: true, press: None, space: false, wheel: 0.0, shot }
+    }
 }
 
 /// What an export in flight that is not a shot's is for.
@@ -240,6 +249,19 @@ pub fn open(app: &App) -> bool {
 
 fn apply(app: &mut App, act: Act, file: bool) -> Result<(), String> {
     remember(app, file);
+    if file && app.capture_edit.file.as_ref().is_some_and(|f| f.shot) {
+        let out = match act {
+            Act::Done => Some(None),
+            Act::Save => Some(Some((true, false))),
+            Act::Copy => Some(Some((false, true))),
+            Act::Cancel => return cap::cancel(app, "cancelled from the editor"),
+            _ => None,
+        };
+        if let Some(out) = out {
+            shot_out(app, out);
+            return Ok(());
+        }
+    }
     match (act, file) {
         (Act::Redraw, _) => redraw(app, file),
         (Act::Fit, true) => {
@@ -283,15 +305,17 @@ fn remember(app: &mut App, file: bool) {
 
 /// The picture's box `crop` with every annotation over it, for the pool.
 fn export_of(app: &mut App, file: bool, crop: Option<(i32, i32, i32, i32)>, dest: String) -> Option<Export> {
+    let shot = file && app.capture_edit.file.as_ref().is_some_and(|f| f.shot);
+    let shadow = if shot { cap::window_shadow(app) } else { Vec::new() };
     let kit = &mut app.kit;
     let ed = if file { app.capture_edit.file.as_mut().and_then(|f| f.editor.as_mut()) } else { app.capture.picker.editor.as_mut() }?;
     ed.commit_text();
     ed.settle(kit);
     let (w, h) = (i32::from(ed.base.pixmap.width()), i32::from(ed.base.pixmap.height()));
     let (x0, y0, x1, y1) = crop.unwrap_or((0, 0, w, h));
-    let crop = (x0.clamp(0, w), y0.clamp(0, h), x1.clamp(0, w), y1.clamp(0, h));
+    let crop = marks::shadow_crop((x0.clamp(0, w), y0.clamp(0, h), x1.clamp(0, w), y1.clamp(0, h)), &shadow);
     let pieces = marks::pieces(&mut Cache::default(), &ed.doc.shapes, ed.bounds(), &ed.base, marks::export_to(crop), kit);
-    Some(Export { base: ed.base.clone(), crop, pieces, dest })
+    Some(Export { base: ed.base.clone(), crop, pieces, dest, shadow })
 }
 
 fn place_crop(app: &App) -> Option<(i32, i32, i32, i32)> {
@@ -304,16 +328,41 @@ fn place_crop(app: &App) -> Option<(i32, i32, i32, i32)> {
 fn place_out(app: &mut App, out: Option<(bool, bool)>) {
     let Some(crop) = place_crop(app) else { return };
     let output = app.capture.picker.place.as_ref().map(|p| p.output.clone()).unwrap_or_default();
-    if let Some((save, _)) = out {
-        let dir = if save { crate::settings::screenshot_dir(&app.store.config) } else { format!("{}/formalshell", runtime_dir()) };
-        app.capture.shot.pending_path = format!("{dir}/screenshot-{}.png", fs_system::capture::timestamp(&cap::now()));
-    }
-    let dest = app.capture.shot.pending_path.clone();
+    let dest = out_path(app, out);
     let Some(export) = export_of(app, false, Some(crop), dest) else { return };
     cap::picker_done(app);
     let g = app.capture.generation();
     cap::shot_exporting(app, g, output, out);
     app.runtime.service(move |ctx| svc::export(ctx, g, export));
+}
+
+/// Where the shot in flight lands once Save or Copy overrides the settings.
+fn out_path(app: &mut App, out: Option<(bool, bool)>) -> String {
+    if let Some((save, _)) = out {
+        let dir = if save { crate::settings::screenshot_dir(&app.store.config) } else { format!("{}/formalshell", runtime_dir()) };
+        app.capture.shot.pending_path = format!("{dir}/screenshot-{}.png", fs_system::capture::timestamp(&cap::now()));
+    }
+    app.capture.shot.pending_path.clone()
+}
+
+/// A window shot's frame and its annotations through the shot's output step.
+fn shot_out(app: &mut App, out: Option<(bool, bool)>) {
+    let output = app.capture_edit.file.as_ref().map(|f| f.output.clone()).unwrap_or_default();
+    let dest = out_path(app, out);
+    let Some(export) = export_of(app, true, None, dest) else { return };
+    close_file(app);
+    let g = app.capture.generation();
+    cap::shot_exporting(app, g, output, out);
+    app.runtime.service(move |ctx| svc::export(ctx, g, export));
+}
+
+/// A window shot's frame with Annotate on: the editor on it as on a file,
+/// on the output the window was taken on.
+pub fn shot_open(app: &mut App, frame: crate::scene::Bitmap, output: String) {
+    close_file(app);
+    let g = app.capture.generation();
+    app.capture_edit.file = Some(FileEdit::new(app.capture.shot.pending_path.clone(), g, output, true));
+    picture(app, g, Some(frame));
 }
 
 /// Copy text: the picture as it stands through tesseract.
@@ -394,19 +443,7 @@ pub fn edit_file(app: &mut App, path: &str) -> Result<String, String> {
     close_file(app);
     let g = app.capture.generation();
     let output = app.store.compositor.snapshot.focused_output_name.clone();
-    app.capture_edit.file = Some(FileEdit {
-        path: path.clone(),
-        editor: None,
-        view: View::default(),
-        generation: g,
-        surface: None,
-        sheet: FileSheet::new(1, 1),
-        output,
-        dirty: true,
-        press: None,
-        space: false,
-        wheel: 0.0,
-    });
+    app.capture_edit.file = Some(FileEdit::new(path.clone(), g, output, false));
     let load = path.clone();
     app.runtime.service(move |ctx| svc::load(ctx, g, load));
     Ok(path)
@@ -446,6 +483,11 @@ pub fn picture(app: &mut App, generation: u64, frame: Option<crate::scene::Bitma
     f.dirty = true;
     app.capture.picker.prefs = prefs;
     crate::trace::mapped(crate::trace::Surface::CaptureEdit, crate::trace::State::Mapped);
+}
+
+/// Whether the editor up is a window shot's.
+pub fn shot_editing(app: &App) -> bool {
+    app.capture_edit.file.as_ref().is_some_and(|f| f.shot)
 }
 
 pub fn close_file(app: &mut App) {

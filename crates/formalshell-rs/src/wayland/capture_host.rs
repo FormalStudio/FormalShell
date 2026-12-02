@@ -17,7 +17,7 @@ use std::collections::HashMap;
 
 use fs_system::capture as model;
 use fs_theme::palette::ColorRole;
-use fs_types::Rect;
+use fs_types::{Rect, WindowId};
 use serde_json::{Value, json};
 
 use crate::services::capture::{self as svc, Act, Event, Exit, Job, Prefs, Run, or_code};
@@ -62,7 +62,33 @@ pub struct Shot {
     /// The editor's Save or Copy over `screenshot.save` and
     /// `screenshot.clipboard`, for the shot in flight.
     out: Option<(bool, bool)>,
+    /// The window a window shot asks a frame of, when it can.
+    target: Option<WindowId>,
+    /// The frame asked for and what comes instead if it does not.
+    window: Option<WindowShot>,
+    /// Which path the last window shot took: `frame` or `crop`.
+    pub last_window: &'static str,
 }
+
+/// A window shot waiting on its frame.
+struct WindowShot {
+    id: WindowId,
+    token: u64,
+    fallback: Fallback,
+}
+
+/// What a window shot takes when no frame of the window comes.
+enum Fallback {
+    /// The cut out of the freeze.
+    Crop(svc::Crop),
+    /// grim on the live screen (the timer, a Pointer flipped).
+    Live(Rect),
+    /// Annotate on: the editor over the held selection on the freeze.
+    Hold(Entry),
+}
+
+/// How long a window shot waits for its frame before falling back.
+const FRAME_WAIT_MS: u64 = 400;
 
 #[derive(Default)]
 pub struct Grab {
@@ -308,14 +334,31 @@ pub fn select(app: &mut App, entry: Entry) {
         app.picker_sync();
         return;
     }
+    if app.capture.shot.window.is_some() {
+        return;
+    }
     if p.prefs.annotate && p.held.is_none() {
+        if let Some(id) = frame_target(app, &entry) {
+            app.capture.shot.output = cands(app).output_name_for(r);
+            app.capture.shot.watch += 1;
+            return window_frame(app, id, Fallback::Hold(entry));
+        }
+        let p = &mut app.capture.picker;
         p.hold(entry);
         shot_watchdog(app);
         crate::wayland::capture_edit::place_open(app);
         app.picker_sync();
         return;
     }
-    finish(app, r, entry.kind);
+    let target = frame_target(app, &entry);
+    finish(app, r, entry.kind, target);
+}
+
+/// The window a window shot can ask a frame of: a window entry, Pointer
+/// off (a frame carries no cursor).
+fn frame_target(app: &App, entry: &Entry) -> Option<WindowId> {
+    let ok = entry.kind == EntryKind::Window && !entry.window_id.as_str().is_empty() && !app.capture.picker.prefs.pointer;
+    ok.then(|| entry.window_id.clone())
 }
 
 /// Return and the done button: the held selection, or what the pointer
@@ -327,8 +370,8 @@ pub fn take(app: &mut App) -> Result<(), String> {
     let c = cands(app);
     let p = &app.capture.picker;
     if let Some(h) = &p.held {
-        let (r, kind) = (h.rect(), h.entry.kind);
-        finish(app, r, kind);
+        let (r, kind, target) = (h.rect(), h.entry.kind, frame_target(app, &h.entry));
+        finish(app, r, kind, target);
         return Ok(());
     }
     let entry = p.current(&c).or_else(|| (p.scope == Scope::Screen).then(|| c.focused_output_rect().cloned()).flatten());
@@ -343,11 +386,12 @@ pub fn take(app: &mut App) -> Result<(), String> {
 /// A rectangle taken: through the countdown first with a timer, to the
 /// recorder with Record on, live when the freeze no longer matches the
 /// Pointer toggle, and otherwise cut out of the freeze.
-fn finish(app: &mut App, r: Rect, kind: EntryKind) {
+fn finish(app: &mut App, r: Rect, kind: EntryKind, target: Option<WindowId>) {
     app.capture.shot.watch += 1;
     let c = cands(app);
     let output = c.output_name_for(r);
     app.capture.shot.output = output.clone();
+    app.capture.shot.target = target;
     let p = &app.capture.picker;
     let (timer, record, live_now) = (p.prefs.timer, p.record, p.prefs.pointer != p.frozen_pointer);
     if timer > 0 {
@@ -368,7 +412,25 @@ fn finish(app: &mut App, r: Rect, kind: EntryKind) {
         });
         return;
     }
-    crop_shot(app, r, &c);
+    let crop = crop_of(app, r, &c);
+    picker_done(app);
+    if let Some(id) = app.capture.shot.target.take() {
+        return window_frame(app, id, crop.map_or(Fallback::Live(r), Fallback::Crop));
+    }
+    match crop {
+        Some(crop) => run_crop(app, crop),
+        None => {
+            // No freeze to cut from: photograph the live screen once the
+            // compositor has dropped the overlay.
+            let g = app.capture.picker.generation;
+            let pointer = app.capture.picker.prefs.pointer;
+            app.capture_after(120, move |app| {
+                if app.capture.shot.busy && app.capture.shot.grab.is_none() && app.capture.picker.generation == g {
+                    live(app, r, pointer);
+                }
+            });
+        }
+    }
 }
 
 fn tick(app: &mut App, generation: u64, kind: EntryKind) {
@@ -399,6 +461,9 @@ fn then(app: &mut App, r: Rect, output: String, kind: EntryKind) {
         return;
     }
     if app.capture.shot.busy && app.capture.shot.grab.is_none() {
+        if let Some(id) = app.capture.shot.target.take() {
+            return window_frame(app, id, Fallback::Live(r));
+        }
         let pointer = app.capture.picker.prefs.pointer;
         live(app, r, pointer);
     }
@@ -406,27 +471,16 @@ fn then(app: &mut App, r: Rect, output: String, kind: EntryKind) {
 
 /// The selection cut out of its output's freeze at the freeze's native
 /// pixels, so the file holds exactly what the overlay showed. A selection
-/// over two outputs keeps the part on the one it mostly covers.
-fn crop_shot(app: &mut App, r: Rect, c: &Cands) {
+/// over two outputs keeps the part on the one it mostly covers. None with
+/// no freeze to cut from.
+fn crop_of(app: &App, r: Rect, c: &Cands) -> Option<svc::Crop> {
     let picked = c
         .outputs
         .iter()
         .filter_map(|o| Some((o.label.clone(), o.rect?, o.rect?.intersect(&r)?)))
         .max_by(|a, b| (a.2.width * a.2.height).total_cmp(&(b.2.width * b.2.height)));
-    let frame = picked.as_ref().and_then(|(name, ..)| app.capture.picker.frames.get(name).cloned().flatten());
-    picker_done(app);
-    let (Some((name, out, sel)), Some(frame)) = (picked, frame) else {
-        // No freeze to cut from: photograph the live screen once the
-        // compositor has dropped the overlay.
-        let g = app.capture.picker.generation;
-        let pointer = app.capture.picker.prefs.pointer;
-        app.capture_after(120, move |app| {
-            if app.capture.shot.busy && app.capture.shot.grab.is_none() && app.capture.picker.generation == g {
-                live(app, r, pointer);
-            }
-        });
-        return;
-    };
+    let (name, out, sel) = picked?;
+    let frame = app.capture.picker.frames.get(&name).cloned().flatten()?;
     let (fw, fh) = (frame.pixmap.width() as f64, frame.pixmap.height() as f64);
     let (sx, sy) = (fw / out.width, fh / out.height);
     let x0 = ((sel.x - out.x) * sx).round().clamp(0.0, fw) as u32;
@@ -435,10 +489,93 @@ fn crop_shot(app: &mut App, r: Rect, c: &Cands) {
     let y1 = ((sel.y + sel.height - out.y) * sy).round().clamp(0.0, fh) as u32;
     let src = format!("{}/formalshell-capture-{name}.png", runtime_dir());
     let dest = app.capture.shot.pending_path.clone();
+    Some(svc::Crop { src, dest, x0, y0, x1, y1 })
+}
+
+fn run_crop(app: &mut App, crop: svc::Crop) {
     let g = app.capture.generation();
     app.capture.shot.grab = Some(g);
-    let crop = svc::Crop { src, dest, x0, y0, x1, y1 };
     app.runtime.service(move |ctx| svc::crop(ctx, g, crop));
+}
+
+// window frames
+
+/// A window shot asks for one frame of the window itself, so a covered or
+/// partly off-screen window comes out whole; `fallback` runs when the
+/// compositor cannot give one or none comes within [`FRAME_WAIT_MS`].
+fn window_frame(app: &mut App, id: WindowId, fallback: Fallback) {
+    if !app.capture_can(&id) {
+        return window_fell_back(app, fallback);
+    }
+    app.capture.shot.watch += 1;
+    let token = app.capture.shot.watch;
+    app.capture.shot.window = Some(WindowShot { id: id.clone(), token, fallback });
+    app.capture_set(crate::wayland::capture::Owner::Shot, &[(id, (0, 0))], false, 1.0);
+    app.capture_after(FRAME_WAIT_MS, move |app| {
+        if app.capture.shot.window.as_ref().is_some_and(|w| w.token == token) {
+            window_frame_changed(app);
+        }
+    });
+}
+
+/// The window shot's frame landed, failed or ran out of time.
+pub fn window_frame_changed(app: &mut App) {
+    use crate::wayland::capture::Owner;
+    let Some(w) = app.capture.shot.window.take() else { return };
+    let frame = app.capture_image(Owner::Shot, &w.id).cloned();
+    app.capture_clear(Owner::Shot);
+    let Some(frame) = frame else { return window_fell_back(app, w.fallback) };
+    app.capture.shot.last_window = "frame";
+    if matches!(w.fallback, Fallback::Hold(_)) {
+        picker_done(app);
+        let output = app.capture.shot.output.clone();
+        return crate::wayland::capture_edit::shot_open(app, frame, output);
+    }
+    let shadow = window_shadow(app);
+    let (w, h) = frame.size();
+    let crop = crate::surfaces::capture::marks::shadow_crop((0, 0, w, h), &shadow);
+    let export = svc::Export { base: frame, crop, pieces: Vec::new(), dest: app.capture.shot.pending_path.clone(), shadow };
+    let g = app.capture.generation();
+    app.capture.shot.grab = Some(g);
+    app.runtime.service(move |ctx| svc::export(ctx, g, export));
+}
+
+fn window_fell_back(app: &mut App, fallback: Fallback) {
+    app.capture.shot.last_window = "crop";
+    if !app.capture.shot.busy {
+        return;
+    }
+    match fallback {
+        Fallback::Crop(crop) => run_crop(app, crop),
+        Fallback::Live(r) => {
+            let pointer = app.capture.picker.prefs.pointer;
+            live(app, r, pointer);
+        }
+        Fallback::Hold(entry) => {
+            if !app.capture.picker.open {
+                return;
+            }
+            app.capture.picker.hold(entry);
+            shot_watchdog(app);
+            crate::wayland::capture_edit::place_open(app);
+            app.picker_sync();
+        }
+    }
+}
+
+/// The table's raised card cast at the shot's output scale, under a window
+/// shot with `screenshot.windowShadow` on; empty with it off.
+pub fn window_shadow(app: &App) -> Vec<crate::scene::Cast> {
+    if !settings::SCREENSHOT_WINDOW_SHADOW.get(&app.store.config) {
+        return Vec::new();
+    }
+    let scale = app.screen_outputs().into_iter().find(|(_, s)| s.name == app.capture.shot.output).map_or(1.0, |(o, _)| app.store.display.scales.on(&o));
+    let style = app.store.theme.theme.box_style(fs_theme::style::Role::Card, Some("raised"));
+    style
+        .casts
+        .iter()
+        .map(|c| crate::scene::Cast { x: c.x * scale, y: c.y * scale, blur: c.blur * scale, spread: c.spread * scale, color: c.color })
+        .collect()
 }
 
 /// The crop landed: copied when `screenshot.clipboard` asks, the copy
@@ -552,9 +689,13 @@ fn on_cancelled(app: &mut App) {
 
 /// `cancel()`: the overlay, a countdown or a grim in flight.
 pub fn cancel(app: &mut App, reason: &str) -> Result<(), String> {
-    if app.capture_edit.file.is_some() {
+    if app.capture_edit.file.is_some() && !crate::wayland::capture_edit::shot_editing(app) {
         crate::wayland::capture_edit::close_file(app);
         return Ok(());
+    }
+    crate::wayland::capture_edit::close_file(app);
+    if app.capture.shot.window.take().is_some() {
+        app.capture_clear(crate::wayland::capture::Owner::Shot);
     }
     if !app.capture.shot.busy && app.capture.picker.countdown.is_none() {
         return Err("no capture in flight".into());
@@ -751,6 +892,7 @@ pub fn status(app: &App) -> Value {
         "lastPath": s.last_path,
         "lastError": s.last_error,
         "lastCancelled": s.last_cancelled,
+        "lastWindow": s.last_window,
         "output": {
             "save": settings::SCREENSHOT_SAVE.get(cfg),
             "clipboard": settings::SCREENSHOT_CLIPBOARD.get(cfg),

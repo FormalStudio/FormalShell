@@ -217,6 +217,7 @@ impl App {
             Owner::Preview => self.preview_thumbs_changed(),
             Owner::Launcher => self.launcher.dirty = true,
             Owner::Overview => self.overview_thumbs_changed(),
+            Owner::Shot => crate::wayland::capture_host::window_frame_changed(self),
         }
     }
 

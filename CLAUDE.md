@@ -458,7 +458,7 @@ committed outputs as JSON, which `dev/remote.sh`, `dev/vm.sh` and
   real keys over two foot windows, opened as the Print bind does: a drag
   from the bar's corner saving a file of its size at the output's scale
   with the pixels a frame taken before showed there, a click on a window
-  its box, a click where no window is the whole output, the wheel walking
+  its box (`screenshot.windowShadow` off, the window's own frame bare), a click where no window is the whole output, the wheel walking
   the windows top first and holding at the end under the stale audit, the
   1, 2 and 3 keys and a click on a segment narrowing the scope, a parked
   pointer's tooltip layer, Escape closing the Timer menu before the
@@ -506,6 +506,18 @@ committed outputs as JSON, which `dev/remote.sh`, `dev/vm.sh` and
   and redone (present); state.json keeping the colour, width and tool.
   The editor with its shapes, the popover, the resized region and the file
   zoomed and panned photographed; ride `--light` for the light ones.
+- `capture_window.sh` `--capture-window`: a window shot taking one frame
+  of the window itself (the capture spec's §3) over three floating foot
+  windows of known colours, one half covered by another and one hung off
+  the output's right edge, each clicked through the overlay on a real
+  pointer and read off `screenshot status`'s `lastWindow` and the file:
+  with `screenshot.windowShadow` on the frame on a transparent margin, its
+  corner clear and the band under the window carrying the cast; with it
+  retargeted off the bare frame at the window's size, the covered part in
+  the window's own colour and the part past the output's edge whole; and
+  under `debug windowFrames false` the crop off the freeze, `lastWindow`
+  `crop` and the covering window's colour over that part. The scene and
+  every saved shot are pulled for reading.
 - `card_corner.sh` `--card-corner`: a card's 1px rim at scale 1.25 (g815's
   panel), `layout: sidebar` on a headless second output made at 1.25 over
   a flat light wallpaper, whose cards' right edge lands on a part pixel,
@@ -2068,18 +2080,22 @@ a Linux host.
   `docs/DESIGN.md` §1 "Motion": the two clock families in
   `crates/formalshell-rs/src/motion.rs`, and the joined shape a card hanging
   off the bar draws instead of a plain card.
-- **Capture rule**: the shell captures windows in exactly four places, the
+- **Capture rule**: the shell captures windows in exactly five places, the
   Spaces preview (`wayland/preview.rs`, drawn by
   `surfaces/panel/workspace_preview.rs`), the Alt+Tab switcher
-  (`wayland/switcher.rs`, `surfaces/switcher/`) and the launcher's preview
+  (`wayland/switcher.rs`, `surfaces/switcher/`), the launcher's preview
   pane (`wayland/launcher.rs`, drawn by `surfaces/launcher.rs`: one frame of
   the selected window, never live, held only while the pane shows that
-  window) and the overview (`wayland/overview.rs`, drawn by
+  window), the overview (`wayland/overview.rs`, drawn by
   `surfaces/overview.rs`: one frame per window of the output's workspaces,
-  never live), and only while their card is open. All four go through `wayland/capture.rs` (ext-image-copy-capture on
-  each window's foreign-toplevel handle); closing the card drops every
-  frame, session and source it held. The lock surface never captures
-  anything, and no other surface gets window capture. Screenshots and
+  never live), and a window screenshot (`wayland/capture_host.rs`: one
+  frame of the window clicked, asked for at the click and dropped once it
+  is written or 400ms pass, the 2026-12-02 capture spec §3), and only
+  while their card is open or their shot is in flight. All five go
+  through `wayland/capture.rs` (ext-image-copy-capture on each window's
+  foreign-toplevel handle); closing the card drops every frame, session
+  and source it held. The lock surface never captures anything, and no
+  other surface gets window capture. Every other screenshot and the
   recordings are grim and wf-recorder child processes, not this path.
 - License MIT. Every file substantially ported from DankMaterialShell keeps
   a `// Portions from DankMaterialShell (MIT, Copyright 2025 Avenge Media LLC)`

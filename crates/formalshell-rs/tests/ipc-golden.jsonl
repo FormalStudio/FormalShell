@@ -23,6 +23,7 @@
 {"argv":["call","debug","motionScale","1.5"],"live":true,"stdout":"Unable to parse argument 1 as \"int\". Provided argument: \"1.5\"\nFunction definition: function motionScale(percent: int): string\n","stderr":"","exit":0}
 {"argv":["call","debug","motionScale","-5"],"live":true,"stdout":"ms -5\n","stderr":"","exit":0}
 {"argv":["call","debug","motionScale","--","-5"],"live":true,"stdout":"ms -5\n","stderr":"","exit":0}
+{"argv":["call","debug","windowFrames","false"],"live":true,"stdout":"ok\n","stderr":"","exit":0}
 {"argv":["call","debug","query",""],"live":true,"stdout":"[\"\"]\n","stderr":"","exit":0}
 {"argv":["call","debug","query","a b"],"live":true,"stdout":"[\"a b\"]\n","stderr":"","exit":0}
 {"argv":["call","debug","query","[1,2]"],"live":true,"stdout":"Too many arguments provided (1 required but 2 were provided.)\nFunction definition: function query(q: string): string\n","stderr":"","exit":0}

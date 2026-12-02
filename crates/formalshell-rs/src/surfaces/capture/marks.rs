@@ -17,7 +17,7 @@ use vello_cpu::peniko::{BlendMode, Compose, Mix};
 
 use crate::paint::{Kit, Painter};
 use crate::render::Renderer;
-use crate::scene::{Bitmap, Brush, Paint, Scene, VOp};
+use crate::scene::{Bitmap, Brush, Cast, Fit, Outline, Paint, Scene, Snap, VOp};
 use crate::text::TextStyle;
 use fs_types::IRect;
 
@@ -275,13 +275,31 @@ pub fn paint(p: &mut Painter, pieces: &[Piece], clip: IRect) {
     }
 }
 
+/// The room a window shot's cast takes past the picture on every side.
+pub fn shadow_pad(shadow: &[Cast]) -> i32 {
+    shadow.iter().map(|c| (c.blur + c.spread.max(0.0) + c.x.abs().max(c.y.abs())).ceil()).fold(0.0, f64::max) as i32
+}
+
+/// `crop` grown by the cast's reach, the margin the cast falls on.
+pub fn shadow_crop(crop: (i32, i32, i32, i32), shadow: &[Cast]) -> (i32, i32, i32, i32) {
+    let p = shadow_pad(shadow);
+    (crop.0 - p, crop.1 - p, crop.2 + p, crop.3 + p)
+}
+
 /// The picture's box (x0, y0)..(x1, y1) with the pieces over it, at its
-/// own pixels, as straight-alpha RGBA. Runs anywhere; the export runs it
-/// on the pool.
-pub fn render(base: &Bitmap, crop: (i32, i32, i32, i32), pieces: &[Piece]) -> (u32, u32, Vec<u8>) {
+/// own pixels, as straight-alpha RGBA. With a `shadow` the box is
+/// [`shadow_crop`]'s and the cast lies under the picture in its margin.
+/// Runs anywhere; the export runs it on the pool.
+pub fn render(base: &Bitmap, crop: (i32, i32, i32, i32), pieces: &[Piece], shadow: &[Cast]) -> (u32, u32, Vec<u8>) {
     let (w, h) = ((crop.2 - crop.0).max(1), (crop.3 - crop.1).max(1));
     let mut scene = Scene::clear(w, h);
     let (bw, bh) = base.size();
+    if !shadow.is_empty() {
+        let p = f64::from(shadow_pad(shadow));
+        let rect = Rect::new(p, p, f64::from(w) - p, f64::from(h) - p);
+        let cutout = Fit { outline: Outline::Box { rect, radius: 0.0, border: 0.0 }, snap: Snap::Edges };
+        scene.add(IRect::new(0, 0, w, h), Paint::Casts { rect, radius: 0.0, layers: shadow.to_vec(), cutout });
+    }
     scene.add(IRect::new(-crop.0, -crop.1, bw, bh), Paint::Image { image: base.clone().at(1.0), alpha: 1.0 });
     for p in pieces {
         scene.add(p.bounds, Paint::Vector(p.ops.clone()));

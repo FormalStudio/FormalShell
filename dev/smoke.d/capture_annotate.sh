@@ -19,8 +19,10 @@
 #   one colour a block, the spotlight darkening the grey outside it and
 #   leaving the checker inside it, and the overlay's frame over the crop
 #   the same pixels as the export;
-# - a click on a window under `screenshot annotate ""` holding it with no
-#   handles and the editor up;
+# - a click on a window under `screenshot annotate ""` opening the editor
+#   on the window's own frame (`where` `file`, `lastWindow` `frame`), Escape
+#   cancelling the shot, and a second one's Return saving the frame on its
+#   shadow's margin;
 # - the editor on a file: a thumbnail click opening it, Ctrl+wheel zooming
 #   about the pointer, Space+drag panning, Ctrl+0 fitting, a rect drawn and
 #   Return writing the file back with the rect in it at its size; two more
@@ -155,7 +157,7 @@ st resized
 key -k Return
 until_jq 20 "$d/exported.json" '.capturing == false and .editor.open == false and .lastPath != ""' call screenshot status
 
-# A window holds with no handles.
+# A window opens the editor on its own frame.
 "$wmctl_bin" dispatch "hl.dsp.exec_cmd([==[$foot_bin --app-id=formalshell-annotate-ocr --font=monospace:size=28 sh -c 'printf \"FORMALSHELL EDITOR TEXT\\n\"; sleep 300']==])" > /dev/null 2>&1
 until_window formalshell-annotate-ocr 10
 sleep 1.5
@@ -166,10 +168,18 @@ until_jq 15 "$d/wait.json" '.overlay.open == true' call screenshot status
 sleep 0.3
 to "$wx" "$wy"
 press "$wx" "$wy"
-editor window '.editor.open and .overlay.handles == false'
+editor window '.editor.open and .editor.where == "file"'
 "$grim_bin" "$d/place-window.png"
 key -k Escape
-editor window-closed '.editor.open == false and .overlay.open == false'
+editor window-closed '.editor.open == false and .overlay.open == false and .capturing == false'
+call screenshot annotate "" > /dev/null 2>&1
+until_jq 15 "$d/wait.json" '.overlay.open == true' call screenshot status
+sleep 0.3
+to "$wx" "$wy"
+press "$wx" "$wy"
+editor window-again '.editor.open and .editor.where == "file"'
+key -k Return
+editor window-saved '.editor.open == false and .capturing == false and .lastPath != ""' 20
 
 # Copy text off a shot of the window.
 "$wl_copy_bin" 'before copy text'
@@ -286,7 +296,15 @@ leg_capture_annotate_assert() {
     || fail "--capture-annotate: a drag on bare picture did not move the region 30 right: $("$jq_bin" -c .overlay.selection "$d/before-move.json") then $("$jq_bin" -c .overlay.selection "$d/moved.json")"
   "$jq_bin" -e --slurpfile a "$d/moved-back.json" '.overlay.selection.width == $a[0].overlay.selection.width + 30 and .overlay.selection.height == $a[0].overlay.selection.height + 20 and ([.editor.shapes[].box] == [$a[0].editor.shapes[].box])' "$d/resized.json" > /dev/null \
     || fail "--capture-annotate: the handle did not grow the region by 30x20 with the shapes held: $("$jq_bin" -c '{s: .overlay.selection, boxes: [.editor.shapes[].box]}' "$d/resized.json")"
-  expect_jq "$d/window.json" '.editor.open and .overlay.handles == false' "--capture-annotate: a window selection carries handles" .overlay
+  expect_jq "$d/window.json" '.editor.open and .editor.where == "file" and .lastWindow == "frame" and .overlay.open == false' "--capture-annotate: a window click did not open the editor on the window's frame" '{editor: .editor.where, lastWindow, overlay: .overlay.open}'
+  expect_jq "$d/window-closed.json" '.lastCancelled == true' "--capture-annotate: Escape in the window's editor did not cancel the shot"
+  expect_jq "$d/window-saved.json" '.lastError == "" and .lastWindow == "frame"' "--capture-annotate: Return in the window's editor did not save the frame" '{lastError, lastWindow}'
+  local wf ww wh fw fh
+  wf=$("$jq_bin" -r .lastPath "$d/window-saved.json")
+  read -r ww wh <<< "$("$jq_bin" -r --argjson s "${out_scale:-1}" '[.[] | select(.class == "formalshell-annotate-ocr")][0] | "\(.size[0] * $s | round) \(.size[1] * $s | round)"' "$d/clients.json")"
+  read -r fw fh <<< "$("$convert_bin" "$wf" -format '%w %h' info: 2>/dev/null)"
+  [ $(( fw - ww )) -gt 16 ] && [ $(( fw - ww )) -eq $(( fh - wh )) ] || fail "--capture-annotate: the window's saved frame is ${fw}x${fh}, the window ${ww}x${wh} with no even shadow margin round it"
+  echo "SMOKE_CAPTURE_ANNOTATE_WINDOW $wf (${fw}x${fh}, the window ${ww}x${wh})"
 
   # The export, at each shape's own pixels.
   e=$("$jq_bin" -r .lastPath "$d/exported.json")

@@ -11,6 +11,7 @@ target debug
   function r0Panel(action: string): string
   function r0Scrim(on: bool): string
   function r0Cast(on: bool): string
+  function windowFrames(on: bool): string
 target theme
   function retheme(): string
   function mode(m: string): string
