@@ -202,6 +202,10 @@ pub struct Series {
     pub capacity: usize,
 }
 
+/// A filled circle where a button's icon goes: its colour (`None` inked as
+/// the button's text) and diameter.
+pub type Dot = (Option<Rgba>, f64);
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     Column { gap: f64, children: Vec<El> },
@@ -214,7 +218,7 @@ pub enum Kind {
     Icon { name: String, size: Type, ink: Ink },
     Cell { state: CellState, interactive: bool, child: Box<El> },
     /// `menu`: a chevron after the content, for a button that opens a list.
-    Button { variant: Variant, text: String, icon: String, enabled: bool, square: bool, menu: bool },
+    Button { variant: Variant, text: String, icon: String, enabled: bool, square: bool, menu: bool, dot: Option<Dot> },
     Switch { checked: bool, enabled: bool },
     Track { value: f64, notch: Option<f64>, interactive: bool },
     /// `wrap`: rows of equal buttons when every whole label cannot fit one.

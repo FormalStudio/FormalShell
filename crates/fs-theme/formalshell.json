@@ -1524,7 +1524,22 @@
             ]
         }
     },
+    "annotate": {
+        "colors": [
+            {"name": "strawberry", "label": "Red", "hex": "#c6262e"},
+            {"name": "orange", "label": "Orange", "hex": "#f37329"},
+            {"name": "banana", "label": "Yellow", "hex": "#f9c440"},
+            {"name": "lime", "label": "Green", "hex": "#68b723"},
+            {"name": "blueberry", "label": "Blue", "hex": "#3689e6"},
+            {"name": "grape", "label": "Purple", "hex": "#a56de2"},
+            {"name": "white", "label": "White", "hex": "#ffffff"},
+            {"name": "black", "label": "Black", "hex": "#000000"}
+        ]
+    },
     "notes": {
+        "annotate": [
+            "The screenshot editor's eight ink colours: elementary's palette at its 500 step (`granite`'s `_palette.scss`), then white and black. The wallpaper's `primary` joins them as a ninth at runtime."
+        ],
         "table": [
             "elementary OS 8's material as a table (M60 T1, the 2026-09-17 spec's Part 2). Every number is transcribed from elementary's own GPL sources, the file named beside the block that uses it: `stylesheet`'s gtk-4.0 `_exported.scss` for the tokens, `_index.scss` for the mixins, `widgets/*.scss` for the roles. Nothing is ported; the recipes are read and our own primitives draw them.",
             "Two facts decide half the alphas below. GTK's `alpha(c, f)` MULTIPLIES, and the `highlight` base is white in light but white at 0.2 in dark, so a line elementary writes as `alpha(@highlight_color, 0.3)` lands at white 0.3 in light and white 0.06 in dark: the dark material is quiet, and every highlight-derived alpha here is written as that product rather than as the factor. Second, the shell's surfaces are darker than elementary's dark theme (zinc's `card` is #18181b where elementary's view is #3a3a3a), so the handful of places black at 0.05 would vanish outright carry a deeper dark value; each one says so.",

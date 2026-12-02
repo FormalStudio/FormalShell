@@ -659,6 +659,10 @@ impl Caches {
                                 ctx.push_clip_layer(path);
                                 depth += 1;
                             }
+                            VOp::Blend(mode) => {
+                                ctx.push_blend_layer(*mode);
+                                depth += 1;
+                            }
                             VOp::Pop => {
                                 if depth > 0 {
                                     ctx.pop_layer();

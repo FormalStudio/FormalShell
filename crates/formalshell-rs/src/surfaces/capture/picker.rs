@@ -125,6 +125,34 @@ impl Menu {
 pub const TIMERS: [u32; 4] = [0, 3, 5, 10];
 pub const AUDIO: [(&str, &str, &str); 3] = [("none", "volume-x", "Off"), ("desktop", "volume-2", "Desktop"), ("desktopmic", "mic", "Desktop and microphone")];
 
+/// Where an in-place editor's picture sits: the output it was frozen on,
+/// that output's logical origin, and logical pixels per picture pixel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Place {
+    pub output: String,
+    pub origin: (f64, f64),
+    pub k: f64,
+}
+
+impl Place {
+    /// From the picture's pixels to the surface whose output sits at
+    /// `surface`.
+    pub fn to(&self, surface: (f64, f64)) -> vello_cpu::kurbo::Affine {
+        vello_cpu::kurbo::Affine::translate((self.origin.0 - surface.0, self.origin.1 - surface.1)) * vello_cpu::kurbo::Affine::scale(self.k)
+    }
+
+    pub fn picture(&self, gx: f64, gy: f64) -> (f64, f64) {
+        ((gx - self.origin.0) / self.k, (gy - self.origin.1) / self.k)
+    }
+
+    /// A global logical box in the picture's pixels, on whole ones.
+    pub fn pixels(&self, r: Rect) -> (i32, i32, i32, i32) {
+        let (x0, y0) = self.picture(r.x, r.y);
+        let (x1, y1) = self.picture(r.x + r.width, r.y + r.height);
+        (x0.round() as i32, y0.round() as i32, x1.round() as i32, y1.round() as i32)
+    }
+}
+
 /// A selection kept up after the pointer let go, with Annotate on: the
 /// editor's place. A region carries handles and moves; a window or an
 /// output stays as it was taken.
@@ -259,6 +287,9 @@ pub struct Picker {
     pub countdown: Option<(u32, Rect, String)>,
     /// The run a freeze, a settle or a teardown belongs to.
     pub generation: u64,
+    /// The editor over the held selection, with Annotate on.
+    pub editor: Option<super::editor::Editor>,
+    pub place: Option<Place>,
 }
 
 impl Default for Picker {
@@ -281,6 +312,8 @@ impl Default for Picker {
             record: false,
             countdown: None,
             generation: 0,
+            editor: None,
+            place: None,
         }
     }
 }
@@ -294,6 +327,8 @@ impl Picker {
         self.walk = None;
         self.held = None;
         self.menu = Menu::None;
+        self.editor = None;
+        self.place = None;
     }
 
     pub fn drags(&self) -> bool {

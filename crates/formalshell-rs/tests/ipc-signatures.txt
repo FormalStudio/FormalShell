@@ -207,6 +207,7 @@ target screenshot
   function cancel(): string
   function status(): string
   function thumbnail(action: string): string
+  function edit(path: string): string
 target capture
   function text(): string
   function color(): string

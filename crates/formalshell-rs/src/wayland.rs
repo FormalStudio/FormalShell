@@ -17,6 +17,7 @@ mod atlas;
 pub mod backdrop;
 mod caffeinate;
 pub mod capture;
+pub mod capture_edit;
 pub mod capture_host;
 mod console;
 mod dock;
@@ -204,6 +205,8 @@ enum Target {
     Switcher,
     Overview,
     Picker(usize),
+    /// The screenshot editor on a file.
+    CaptureEdit,
     Atlas(crate::surfaces::modal::Part),
     Saver,
     Polkit,
@@ -324,6 +327,7 @@ pub struct App {
     mods: crate::ui::field::Modifiers,
     pub capture: capture_host::Capture,
     pickers: region::Pickers,
+    pub capture_edit: capture_edit::Edits,
     desktop_clock: desktop_clock::State,
     veil: veil::State,
 }
@@ -430,6 +434,7 @@ impl App {
             capture: Default::default(),
             hdr: Default::default(),
             pickers: Default::default(),
+            capture_edit: Default::default(),
             desktop_clock: Default::default(),
             veil: Default::default(),
         };
@@ -1468,7 +1473,9 @@ impl KeyboardHandler for App {
         self.key_event_from(event, true);
     }
 
-    fn release_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, _: KeyEvent) {}
+    fn release_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, event: KeyEvent) {
+        self.edit_key_release(&event);
+    }
 
     fn update_modifiers(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, m: Modifiers, _: RawModifiers, _: u32) {
         self.mods = crate::input::modifiers(m);

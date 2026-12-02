@@ -61,8 +61,11 @@ pub enum Event {
     Exited(Exit),
     /// A freeze decoded off the UI thread.
     Frame { generation: u64, output: String, frame: Option<crate::scene::Bitmap> },
-    /// A shot cut out of its freeze off the UI thread: the file, or why not.
+    /// A shot cut out of its freeze, or an editor's picture written with
+    /// its annotations, off the UI thread: the file, or why not.
     Cropped { generation: u64, result: Result<String, String> },
+    /// A file the editor opens, decoded off the UI thread.
+    Picture { generation: u64, frame: Option<crate::scene::Bitmap> },
     /// A notification's picture, loaded off the UI thread.
     Image { id: fs_types::NotificationId, raw: Option<crate::services::icons::Raw> },
     /// A capture's thumbnail picture, fitted off the UI thread: the picture
@@ -87,11 +90,15 @@ pub struct Prefs {
     pub pointer: bool,
     /// `none`, `desktop` or `desktopmic`, as `record` takes it.
     pub audio: String,
+    /// The editor's last tool, its ink by swatch name and its width, 0 to 2.
+    pub tool: String,
+    pub color: String,
+    pub width: usize,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { annotate: false, timer: 0, pointer: false, audio: "none".into() }
+        Self { annotate: false, timer: 0, pointer: false, audio: "none".into(), tool: "select".into(), color: "strawberry".into(), width: 1 }
     }
 }
 
@@ -215,6 +222,53 @@ pub fn crop(ctx: &Ctx, generation: u64, crop: Crop) {
     ctx.spawn(async move {
         let result = job.await.unwrap_or_else(|| Err("the crop did not run".into()));
         publisher.publish(Diff::Capture(Event::Cropped { generation, result }));
+    });
+}
+
+/// An editor's picture: the base's box with its annotations drawn over at
+/// the base's own pixels, written as a PNG.
+pub struct Export {
+    pub base: crate::scene::Bitmap,
+    pub crop: (i32, i32, i32, i32),
+    pub pieces: Vec<crate::surfaces::capture::marks::Piece>,
+    pub dest: String,
+}
+
+/// Draws and writes an [`Export`] on the pool, landing as
+/// [`Event::Cropped`].
+pub fn export(ctx: &Ctx, generation: u64, export: Export) {
+    let Export { base, crop, pieces, dest } = export;
+    let job = ctx.pool().run(move || -> Result<String, String> {
+        if crop.2 <= crop.0 || crop.3 <= crop.1 {
+            return Err("the selection is empty".into());
+        }
+        let (w, h, px) = crate::surfaces::capture::marks::render(&base, crop, &pieces);
+        let img = image::RgbaImage::from_raw(w, h, px).ok_or("the picture did not draw")?;
+        if let Some(dir) = std::path::Path::new(&dest).parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        img.save(&dest).map_err(|e| format!("{dest}: {e}"))?;
+        Ok(dest)
+    });
+    let publisher = ctx.publisher().clone();
+    ctx.spawn(async move {
+        let result = job.await.unwrap_or_else(|| Err("the export did not run".into()));
+        publisher.publish(Diff::Capture(Event::Cropped { generation, result }));
+    });
+}
+
+/// A file decoded for the editor on the pool, landing as
+/// [`Event::Picture`].
+pub fn load(ctx: &Ctx, generation: u64, path: String) {
+    let job = ctx.pool().run(move || {
+        let img = image::open(&path).ok()?.to_rgba8();
+        let (w, h) = img.dimensions();
+        Some(crate::scene::Bitmap::from_rgba(u16::try_from(w).ok()?, u16::try_from(h).ok()?, img.into_raw()))
+    });
+    let publisher = ctx.publisher().clone();
+    ctx.spawn(async move {
+        let frame = job.await.flatten();
+        publisher.publish(Diff::Capture(Event::Picture { generation, frame }));
     });
 }
 

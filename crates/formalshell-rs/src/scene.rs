@@ -339,6 +339,9 @@ pub enum VOp {
     Stroke(BezPath, Brush, f64),
     /// Everything up to the matching `Pop` is cut to the path.
     Clip(BezPath),
+    /// Everything up to the matching `Pop` drawn into a layer of its own,
+    /// then composited onto what is under it with the mode.
+    Blend(vello_cpu::peniko::BlendMode),
     Pop,
     /// A bitmap one pixel to a pixel with its top left at the point, at
     /// an alpha.

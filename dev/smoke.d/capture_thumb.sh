@@ -15,10 +15,10 @@
 #   frame where the card is part way in from the right edge;
 # - the timeout with the pointer away, and the pointer parked on the card
 #   holding it past the timeout, leaving once the pointer goes;
-# - a click opening the shot through a PATH-shimmed `xdg-open`, the card
-#   leaving;
+# - a click opening the shot in the editor (`screenshot status`'s
+#   `editor` on that path), the card leaving;
 # - a real right click opening the menu (photographed) and a real click on
-#   each row: Edit (the shim gets the path), Copy (image/png back on the
+#   each row: Edit (the editor on the path), Copy (image/png back on the
 #   clipboard over text set after the shot), Show in folder (the shim gets
 #   the directory), Delete (the file gone) and Close (the file kept);
 # - two fingers right (`hfinger`): 22px springing back with the card off
@@ -146,6 +146,8 @@ shot click
 oncard click
 click
 gone click-gone
+until_jq 10 "$d/click-editor.json" '.editor.open' call screenshot status
+call screenshot cancel > /dev/null 2>&1
 
 # The menu, a row at a time.
 shot edit
@@ -154,6 +156,8 @@ menu edit-menu
 "$grim_bin" "$d/menu.png" > /dev/null 2>&1
 row edit-menu edit
 gone edit-gone
+until_jq 10 "$d/edit-editor.json" '.editor.open' call screenshot status
+call screenshot cancel > /dev/null 2>&1
 shot copy
 "$wl_copy_bin" 'not a picture'
 oncard copy
@@ -326,12 +330,13 @@ leg_capture_thumb_assert() {
   # Click and the rows.
   cat "$capture_thumb_open_log" 2>/dev/null
   f=$("$jq_bin" -r '.lastPath' "$d/click.json")
-  grep -qxF "$f" "$capture_thumb_open_log" || fail "--capture-thumb: a click did not open $f"
+  expect_jq "$d/click-editor.json" ".editor.where == \"file\" and .editor.path == \"$f\"" "--capture-thumb: a click did not open $f in the editor" .editor
   expect_jq "$d/click-gone.json" '.thumbnail.shown == false' "--capture-thumb: the card stayed after the click opened it"
   expect_jq "$d/edit-menu.json" '[.thumbnail.menu.rows[].id] == ["edit", "copy", "folder", "delete", "close"]' "--capture-thumb: the right click's menu" .thumbnail.menu
   "$jq_bin" -e '.thumbnail.menu.card.y + .thumbnail.menu.card.height <= .thumbnail.rect.y' "$d/edit-menu.json" > /dev/null \
     || fail "--capture-thumb: the menu does not sit over the card's top edge: $("$jq_bin" -c '.thumbnail | {rect, menu: .menu.card}' "$d/edit-menu.json")"
-  grep -qxF "$("$jq_bin" -r '.lastPath' "$d/edit.json")" "$capture_thumb_open_log" || fail "--capture-thumb: Edit did not open the shot"
+  f=$("$jq_bin" -r '.lastPath' "$d/edit.json")
+  expect_jq "$d/edit-editor.json" ".editor.where == \"file\" and .editor.path == \"$f\"" "--capture-thumb: Edit did not open the shot in the editor" .editor
   grep -q image/png "$d/copy-types.txt" || fail "--capture-thumb: Copy did not put the picture back on the clipboard: $(cat "$d/copy-types.txt")"
   expect_jq "$d/copy-after.json" '.thumbnail.shown and .thumbnail.menu.open == false' "--capture-thumb: Copy closed the thumbnail or left its menu open"
   grep -qxF "$(dirname "$("$jq_bin" -r '.lastPath' "$d/copy.json")")" "$capture_thumb_open_log" || fail "--capture-thumb: Show in folder did not open the directory"

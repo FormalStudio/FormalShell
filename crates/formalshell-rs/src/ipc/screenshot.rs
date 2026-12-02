@@ -1,6 +1,7 @@
 //! `screenshot`: the capture overlay opened, with or without Annotate,
 //! the focused output at once, the overlay's keys and toolbar driven
-//! headless, cancel, the status, and the thumbnail's actions.
+//! headless, cancel, the status, the thumbnail's actions, and the editor
+//! on a file.
 
 use super::registry::{Function, Json, Reply, Target, Type, Value, ok};
 use crate::surfaces::capture::picker::Scope;
@@ -41,6 +42,10 @@ fn thumbnail(app: &mut App, a: &[Value]) -> Reply {
     ok()
 }
 
+fn edit(app: &mut App, a: &[Value]) -> Reply {
+    crate::wayland::capture_edit::edit_file(app, a[0].str()).map(Json::String)
+}
+
 fn status(app: &mut App, _: &[Value]) -> Reply {
     Ok(cap::status(app))
 }
@@ -58,6 +63,7 @@ pub fn target() -> Target<App> {
             Function { name: "cancel", params: &[], ret: Type::String, call: cancel },
             Function { name: "status", params: &[], ret: Type::String, call: status },
             Function { name: "thumbnail", params: &[("action", Type::String)], ret: Type::String, call: thumbnail },
+            Function { name: "edit", params: &[("path", Type::String)], ret: Type::String, call: edit },
         ],
     }
 }

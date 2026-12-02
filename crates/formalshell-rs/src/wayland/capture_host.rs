@@ -59,6 +59,9 @@ pub struct Shot {
     output: String,
     /// `annotate()` turned Annotate on for this run alone.
     forced_annotate: bool,
+    /// The editor's Save or Copy over `screenshot.save` and
+    /// `screenshot.clipboard`, for the shot in flight.
+    out: Option<(bool, bool)>,
 }
 
 #[derive(Default)]
@@ -197,6 +200,15 @@ fn prefs(app: &App) -> Prefs {
     app.store.state.data.capture.clone().unwrap_or_else(|| Prefs { audio: settings::RECORDING_AUDIO.get(&app.store.config).to_owned(), ..Prefs::default() })
 }
 
+/// [`prefs`], for the editor on a file opened before any overlay ran.
+pub fn saved_prefs(app: &App) -> Prefs {
+    prefs(app)
+}
+
+pub fn persist_prefs(app: &App) {
+    persist(app);
+}
+
 fn persist(app: &App) {
     let mut p = app.capture.picker.prefs.clone();
     if app.capture.shot.forced_annotate {
@@ -299,6 +311,7 @@ pub fn select(app: &mut App, entry: Entry) {
     if p.prefs.annotate && p.held.is_none() {
         p.hold(entry);
         shot_watchdog(app);
+        crate::wayland::capture_edit::place_open(app);
         app.picker_sync();
         return;
     }
@@ -308,6 +321,9 @@ pub fn select(app: &mut App, entry: Entry) {
 /// Return and the done button: the held selection, or what the pointer
 /// or the cursor is on.
 pub fn take(app: &mut App) -> Result<(), String> {
+    if app.capture.picker.editor.is_some() {
+        return crate::wayland::capture_edit::tool(app, "done");
+    }
     let c = cands(app);
     let p = &app.capture.picker;
     if let Some(h) = &p.held {
@@ -436,7 +452,7 @@ fn cropped(app: &mut App, generation: u64, result: Result<String, String>) {
         Ok(path) => path,
         Err(why) => return shot_failed(app, why),
     };
-    if !settings::SCREENSHOT_CLIPBOARD.get(&app.store.config) {
+    if !output_step(app).1 {
         return shot_saved(app);
     }
     let g = app.capture.generation();
@@ -445,14 +461,30 @@ fn cropped(app: &mut App, generation: u64, result: Result<String, String>) {
     spawn(app, Run::sh(Job::ShotGrab, g, &script).env("FS_SHOT_PATH", path).env("FS_CLIP_SAVE", clip_save()));
 }
 
+/// Whether the shot in flight is saved and copied: the editor's Save or
+/// Copy, or the settings.
+fn output_step(app: &App) -> (bool, bool) {
+    app.capture.shot.out.unwrap_or_else(|| (settings::SCREENSHOT_SAVE.get(&app.store.config), settings::SCREENSHOT_CLIPBOARD.get(&app.store.config)))
+}
+
+/// The editor's export of the held selection is in flight as `generation`,
+/// landing through [`cropped`].
+pub fn shot_exporting(app: &mut App, generation: u64, output: String, out: Option<(bool, bool)>) {
+    let s = &mut app.capture.shot;
+    s.grab = Some(generation);
+    s.output = output;
+    s.out = out;
+}
+
 /// The output step every shot ends in.
 fn shot_saved(app: &mut App) {
+    let (save, copy) = output_step(app);
     let s = &mut app.capture.shot;
     s.busy = false;
+    s.out = None;
     s.last_error.clear();
     s.last_path = std::mem::take(&mut s.pending_path);
     let path = s.last_path.clone();
-    let (save, copy) = (settings::SCREENSHOT_SAVE.get(&app.store.config), settings::SCREENSHOT_CLIPBOARD.get(&app.store.config));
     if settings::SCREENSHOT_THUMBNAIL.get(&app.store.config) {
         let output = std::mem::take(&mut app.capture.shot.output);
         app.thumb_request(Request { picture: path.clone(), path, kind: Kind::Shot, output, remove_picture: false, transient: !save, restore: copy });
@@ -470,6 +502,7 @@ fn shot_saved(app: &mut App) {
 fn shot_failed(app: &mut App, why: String) {
     let s = &mut app.capture.shot;
     s.busy = false;
+    s.out = None;
     s.pending_path.clear();
     s.last_error = why.clone();
     eprintln!("ScreenshotIpc: {why}");
@@ -511,6 +544,7 @@ fn on_cancelled(app: &mut App) {
         return;
     }
     s.busy = false;
+    s.out = None;
     s.pending_path.clear();
     s.last_cancelled = true;
     s.last_error.clear();
@@ -518,6 +552,10 @@ fn on_cancelled(app: &mut App) {
 
 /// `cancel()`: the overlay, a countdown or a grim in flight.
 pub fn cancel(app: &mut App, reason: &str) -> Result<(), String> {
+    if app.capture_edit.file.is_some() {
+        crate::wayland::capture_edit::close_file(app);
+        return Ok(());
+    }
     if !app.capture.shot.busy && app.capture.picker.countdown.is_none() {
         return Err("no capture in flight".into());
     }
@@ -610,8 +648,12 @@ pub fn picker_done(app: &mut App) {
     app.picker_sync();
 }
 
-/// A key for the open overlay, as the keyboard sends it or headless.
+/// A key for the open overlay or editor, as the keyboard sends it or
+/// headless.
 pub fn key(app: &mut App, name: &str) -> Result<(), String> {
+    if crate::wayland::capture_edit::open(app) {
+        return crate::wayland::capture_edit::key(app, name);
+    }
     if !app.capture.picker.open {
         return Err("overlay not open".into());
     }
@@ -635,8 +677,12 @@ pub fn key(app: &mut App, name: &str) -> Result<(), String> {
 }
 
 /// A toolbar control by its name: the scopes, the toggles, a menu's rows
-/// (`timer-<seconds>`, `audio-<mode>`), `done` and `close`.
+/// (`timer-<seconds>`, `audio-<mode>`), `done` and `close`, or the
+/// editor's words while it is up.
 pub fn tool(app: &mut App, name: &str) -> Result<(), String> {
+    if crate::wayland::capture_edit::open(app) {
+        return crate::wayland::capture_edit::tool(app, name);
+    }
     if !app.capture.picker.open {
         return Err("overlay not open".into());
     }
@@ -714,6 +760,7 @@ pub fn status(app: &App) -> Value {
             "directory": settings::screenshot_dir(cfg),
         },
         "overlay": overlay,
+        "editor": crate::wayland::capture_edit::status(app),
         "thumbnail": app.thumb_status(),
     })
 }
@@ -742,15 +789,26 @@ pub fn file_uri(path: &str) -> String {
     uri
 }
 
-/// A thumbnail's click: the shot in the viewer `xdg-open` picks, a
-/// recording in `recording.player`.
+/// A thumbnail's click: the shot in the editor, a recording in
+/// `recording.player`.
 pub fn thumb_open(app: &mut App, path: &str, kind: Kind) {
     if kind == Kind::Recording {
         let _ = record::play(app, path);
         return;
     }
+    if let Err(why) = crate::wayland::capture_edit::edit_file(app, path) {
+        notify(app, "EDIT FAILED", &why);
+    }
+}
+
+/// A picture file onto the clipboard.
+pub fn copy_png(app: &mut App, path: &str) {
     let g = app.capture.generation();
-    spawn(app, Run::new(Job::Open, g, vec!["xdg-open".into(), path.into()]));
+    spawn(app, Run::sh(Job::Quiet, g, r#"wl-copy --type image/png < "$FS_EDIT_PATH""#).env("FS_EDIT_PATH", path));
+}
+
+pub fn notify_failed(app: &mut App, summary: &str, why: &str) {
+    notify(app, summary, why);
 }
 
 /// The file's directory in the file manager `xdg-open` picks.
@@ -836,25 +894,47 @@ pub fn grab_start(app: &mut App, mode: GrabMode, geometry: &str) -> Result<(), S
 }
 
 fn run_ocr(app: &mut App, geometry: &str) {
+    ocr_run(app, Some(geometry), None);
+}
+
+/// Copy text from the editor: tesseract over its exported picture, the
+/// same run as a selection's minus the grim.
+pub fn run_ocr_file(app: &mut App, png: &str) {
+    if app.capture.grab.busy {
+        crate::wayland::capture_edit::ocr_done(app);
+        return;
+    }
+    let g = &mut app.capture.grab;
+    g.busy = true;
+    g.mode = Some(GrabMode::Text);
+    g.last_cancelled = false;
+    g.last_error.clear();
+    ocr_run(app, None, Some(png));
+}
+
+fn ocr_run(app: &mut App, geometry: Option<&str>, png: Option<&str>) {
     let dir = format!("{}/formalshell", runtime_dir());
     let base = format!("{dir}/ocr");
     let lang = settings::OCR_LANGUAGE.get(&app.store.config).to_owned();
-    let script = concat!(
+    let grim = if geometry.is_some() { "grim -g \"$FS_OCR_GEOM\" \"$FS_OCR_PNG\" || exit 2\n" } else { "" };
+    let script = format!(
+        "{}{grim}{}",
         "mkdir -p \"$FS_TMP_DIR\" || exit 2\n",
-        "grim -g \"$FS_OCR_GEOM\" \"$FS_OCR_PNG\" || exit 2\n",
+        concat!(
         "tesseract \"$FS_OCR_PNG\" \"$FS_OCR_BASE\" --oem 1 --psm 6 -l \"$FS_OCR_LANG\" --dpi 300 -c preserve_interword_spaces=1 || exit 2\n",
         "tr -d \"\\f\" < \"$FS_OCR_BASE.txt\" > \"$FS_OCR_TXT\" || exit 2\n",
         "rm -f \"$FS_OCR_PNG\" \"$FS_OCR_BASE.txt\"\n",
         "[ -n \"$(tr -d \"[:space:]\" < \"$FS_OCR_TXT\")\" ] || exit 3\n",
         "wl-copy --type text/plain < \"$FS_OCR_TXT\" || exit 2\n",
         "cat \"$FS_OCR_TXT\"\n",
+        )
     );
     let g_ = app.capture.generation();
     app.capture.grab.ocr = Some(g_);
-    let run = Run::sh(Job::Ocr, g_, script)
+    let run = Run::sh(Job::Ocr, g_, &script)
         .env("FS_TMP_DIR", dir)
-        .env("FS_OCR_GEOM", geometry)
-        .env("FS_OCR_PNG", format!("{base}.png"))
+        .env("FS_OCR_GEOM", geometry.unwrap_or_default())
+        .env("FS_OCR_PNG", png.map_or_else(|| format!("{base}.png"), str::to_owned))
         .env("FS_OCR_BASE", base.clone())
         .env("FS_OCR_TXT", format!("{base}.out"))
         .env("FS_OCR_LANG", lang);
@@ -947,6 +1027,7 @@ fn grab_exit(app: &mut App, e: Exit) {
                 return;
             }
             app.capture.grab.ocr = None;
+            crate::wayland::capture_edit::ocr_done(app);
             let code = if e.started { e.code } else { -1 };
             match model::ocr_outcome(code) {
                 model::OcrOutcome::Ok => {
@@ -1020,7 +1101,12 @@ pub fn events(app: &mut App) {
                     app.apply(Op::Picture(id, raw));
                 }
             }
-            Event::Cropped { generation, result } => cropped(app, generation, result),
+            Event::Cropped { generation, result } => {
+                if !crate::wayland::capture_edit::exported(app, generation, &result) {
+                    cropped(app, generation, result);
+                }
+            }
+            Event::Picture { generation, frame } => crate::wayland::capture_edit::picture(app, generation, frame),
             Event::Thumb { generation, picture } => app.thumb_landed(generation, picture),
             Event::Frame { generation, output, frame } => {
                 if generation == app.capture.picker.generation && app.capture.picker.pending_freezes > 0 {

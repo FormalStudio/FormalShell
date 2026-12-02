@@ -7,6 +7,8 @@
 //! process with no shell in between, so a recording directory carrying a space
 //! or a quote can never splice a command.
 
+pub mod annotate;
+
 use fs_js as js;
 use chrono::{Datelike, NaiveDateTime, Timelike};
 use regex::Regex;

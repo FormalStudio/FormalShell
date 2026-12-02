@@ -51,6 +51,8 @@ struct Press {
     on: Option<String>,
     /// A held region's handle follows the pointer.
     grab: bool,
+    /// The editor over the selection took the press.
+    edit: bool,
 }
 
 #[derive(Default)]
@@ -110,6 +112,9 @@ impl App {
     /// The screen the toolbar sits on: the focused one when the overlay
     /// covers it.
     pub fn picker_toolbar_output(&self) -> Option<String> {
+        if let Some(place) = &self.capture.picker.place {
+            return Some(place.output.clone());
+        }
         let focused = &self.store.compositor.snapshot.focused_output_name;
         let overlay = || self.pickers.surfaces.iter().filter(|p| !p.countdown);
         overlay().find(|p| &p.output == focused).or_else(|| overlay().next()).map(|p| p.output.clone())
@@ -238,9 +243,9 @@ impl App {
                 let secs = self.capture.picker.countdown.as_ref().map_or(0, |c| c.0);
                 p.sheet.countdown(secs, theme, kit, now)
             } else {
-                let frame = self.capture.picker.frames.get(&p.output).and_then(|f| f.as_ref());
+                let frame = self.capture.picker.frames.get(&p.output).and_then(|f| f.clone());
                 let bar = toolbar.as_deref() == Some(p.output.as_str());
-                p.sheet.draw(&self.capture.picker, &c, p.origin, frame, bar, recording, theme, kit, now)
+                p.sheet.draw(&mut self.capture.picker, &c, p.origin, frame.as_ref(), bar, recording, theme, kit, now)
             };
             p.dirty = animating;
             p.surface.present(&mut p.sheet.scene, animating, &qh);
@@ -274,7 +279,14 @@ impl App {
                 }
                 let picker = &mut self.capture.picker;
                 if on_toolbar {
-                    self.pickers.press = Some(Press { x: gx, y: gy, on: hit.map(|h| h.path), grab: false });
+                    self.pickers.press = Some(Press { x: gx, y: gy, on: hit.map(|h| h.path), grab: false, edit: false });
+                    return;
+                }
+                if picker.editor.is_some() {
+                    let edit = crate::wayland::capture_edit::place_press(self, gx, gy);
+                    let grab = !edit && self.capture.picker.grab(gx, gy);
+                    self.pickers.press = Some(Press { x: gx, y: gy, on: None, grab, edit });
+                    self.picker_sync();
                     return;
                 }
                 if picker.menu != crate::surfaces::capture::picker::Menu::None {
@@ -286,7 +298,7 @@ impl App {
                 if !grab && picker.held.is_some() {
                     picker.held = None;
                 }
-                self.pickers.press = Some(Press { x: gx, y: gy, on: None, grab });
+                self.pickers.press = Some(Press { x: gx, y: gy, on: None, grab, edit: false });
                 self.picker_sync();
             }
             PointerEventKind::Release { button, .. } if button == crate::input::BTN_LEFT => {
@@ -299,7 +311,12 @@ impl App {
                     }
                     return;
                 }
-                if press.grab {
+                if press.edit {
+                    crate::wayland::capture_edit::place_release(self);
+                    self.picker_sync();
+                    return;
+                }
+                if press.grab || self.capture.picker.editor.is_some() {
                     if let Some(h) = &mut self.capture.picker.held {
                         h.grab = None;
                     }
@@ -317,7 +334,7 @@ impl App {
                 }
             }
             PointerEventKind::Axis { vertical, .. } => {
-                if on_toolbar {
+                if on_toolbar || self.capture.picker.editor.is_some() {
                     return;
                 }
                 self.pickers.wheel += crate::scroll::notches(&vertical);
@@ -349,12 +366,14 @@ impl App {
         let picker = &mut self.capture.picker;
         match self.pickers.press.clone() {
             Some(Press { on: Some(_), .. }) => {}
+            Some(Press { edit: true, .. }) => crate::wayland::capture_edit::place_motion(self, gx, gy),
             Some(Press { grab: true, .. }) => {
                 let c = cap::cands(self);
                 let held = self.capture.picker.held.as_ref().map(|h| h.rect()).unwrap_or_default();
                 let bounds = c.output_at(held.x + held.width / 2.0, held.y + held.height / 2.0).and_then(|o| o.rect).unwrap_or(held);
                 self.capture.picker.regrab(gx, gy, bounds);
             }
+            Some(Press { .. }) if picker.editor.is_some() => {}
             Some(Press { x, y, .. }) => {
                 if picker.drags() && (picker.drag.is_some() || model::is_drag(x, y, gx, gy)) {
                     picker.walk = None;
@@ -373,7 +392,10 @@ impl App {
 
     /// The overlay has no field: a paste while it holds the keyboard is its
     /// and goes nowhere.
-    pub(super) fn picker_paste(&mut self, _: &str) -> bool {
+    pub(super) fn picker_paste(&mut self, text: &str) -> bool {
+        if self.capture.picker.editor.is_some() {
+            crate::wayland::capture_edit::place_paste(self, text);
+        }
         self.capture.picker.open
     }
 
@@ -381,6 +403,9 @@ impl App {
     pub(super) fn picker_key_event(&mut self, event: &KeyEvent) -> bool {
         if !self.capture.picker.open {
             return false;
+        }
+        if self.capture.picker.editor.is_some() && self.capture.picker.menu == crate::surfaces::capture::picker::Menu::None {
+            return crate::wayland::capture_edit::place_key_event(self, event);
         }
         let name = match event.keysym {
             Keysym::Escape => "escape",

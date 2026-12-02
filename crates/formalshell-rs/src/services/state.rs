@@ -531,8 +531,11 @@ mod tests {
     "capture": {
         "annotate": true,
         "audio": "desktop",
+        "color": "grape",
         "pointer": false,
-        "timer": 3
+        "timer": 3,
+        "tool": "arrow",
+        "width": 2
     },
     "clockFormat": "h:mm AP",
     "dnd": true,

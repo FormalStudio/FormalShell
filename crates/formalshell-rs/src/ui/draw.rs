@@ -324,12 +324,13 @@ fn measure_now(cx: &mut Cx, el: &El, avail: f64) -> (f64, f64) {
             let h = if state.card || state.group || state.glyph || state.hero { ch + pad_y * 2.0 } else { across(cx, state.chip, ch) };
             (cw + pad_x * 2.0, h)
         }
-        Kind::Button { text, icon, square, menu, .. } => {
+        Kind::Button { text, icon, square, menu, dot, .. } => {
             if *square {
                 (s.control_height, s.control_height)
             } else {
                 let chevron = if *menu { s.xs + px(cx, Type::Caption) as f64 } else { 0.0 };
-                (button_metrics(cx, text, icon, s.control_padding_x).0 + chevron, s.control_height)
+                let dot = if dot.is_some() && icon.is_empty() { cx.theme.font_size.body } else { 0.0 };
+                (button_metrics(cx, text, icon, s.control_padding_x).0 + chevron + dot, s.control_height)
             }
         }
         Kind::Switch { .. } => (switch_track(cx.theme).0, s.control_height),
@@ -828,8 +829,8 @@ fn paint_body(cx: &mut Cx, el: &El, rect: Rect, path: &str) {
         }
         Kind::Marquee { text, ink, .. } => marquee(cx, inner, text, *ink, path),
         Kind::Cell { state, interactive, child } => cell(cx, el, inner, *state, *interactive, child, path, stop_key),
-        Kind::Button { variant, text, icon, enabled, square, menu } => {
-            button(cx, el, inner, *variant, (text, icon, *menu), *enabled, *square, path, None, stop_key, None)
+        Kind::Button { variant, text, icon, enabled, square, menu, dot } => {
+            button(cx, el, inner, *variant, (text, icon, *menu, *dot), *enabled, *square, path, None, stop_key, None)
         }
         Kind::Switch { checked, enabled } => switch(cx, el, inner, *checked, *enabled, path, stop_key),
         Kind::Track { value, notch, interactive } => track(cx, el, inner, *value, *notch, *interactive, path, stop_key),
@@ -1079,7 +1080,7 @@ fn button(
     el: &El,
     r: Rect,
     variant: Variant,
-    (text, icon_name, menu): (&str, &str, bool),
+    (text, icon_name, menu, dot): (&str, &str, bool, Option<super::el::Dot>),
     enabled: bool,
     square: bool,
     path: &str,
@@ -1130,19 +1131,28 @@ fn button(
         Some(l) if l.width as f64 > budget + 0.5 => Some(elided(cx, text, &Font { size: Type::Body, weight: Weight::Bold, mono: false }, budget)),
         other => other,
     };
-    let content = label.as_ref().map_or(0.0, |l| l.width as f64)
-        + glyph.as_ref().map_or(0.0, |_| body + if label.is_some() { s.icon_gap } else { 0.0 })
-        + chevron_w;
+    let dot = dot.filter(|_| glyph.is_none());
+    let lead = if glyph.is_some() || dot.is_some() { body + if label.is_some() { s.icon_gap } else { 0.0 } } else { 0.0 };
+    let content = label.as_ref().map_or(0.0, |l| l.width as f64) + lead + chevron_w;
     let ink = cx.a(ink);
     let alpha = cx.alpha;
     let mut x = (r.x0 + (r.width() - content) / 2.0).round();
     let mid = r.y0 + r.height() / 2.0;
+    // A dot the table's border rings, so white and black read on any fill.
+    let dot_ink = dot.map(|(color, d)| (cx.a(color.unwrap_or(ink)), if color.is_some() { cx.a(t.colors.get(ColorRole::Border)) } else { Rgba::TRANSPARENT }, d));
     let mut p = cx.painter(path);
     boxes::paint(&mut p, ri, &b, radius, alpha, wash);
     if let Some(g) = &glyph {
         let gx = (x + (body - g.width as f64) / 2.0).round() as i32;
         p.text(g, (gx, (mid - g.line_height() as f64 / 2.0).round() as i32), ink, &[]);
         x += body + s.icon_gap;
+    }
+    if let Some((fill, rim, d)) = dot_ink {
+        let c = (x + body / 2.0, mid);
+        let half = (d / 2.0).max(1.0);
+        let box_ = IRect::new((c.0 - half).round() as i32, (c.1 - half).round() as i32, (half * 2.0).round() as i32, (half * 2.0).round() as i32);
+        p.framed(box_, fill, half as f32, rim, 1.0);
+        x += lead;
     }
     if let Some(l) = &label {
         p.text(l, (x as i32, (mid - l.line_height() as f64 / 2.0).round() as i32), ink, &[]);
@@ -1317,9 +1327,9 @@ fn group(cx: &mut Cx, el: &El, r: Rect, options: &[super::el::Opt], index: usize
             Variant::Ghost
         };
         let b = Rect::new(x, y, x + bw, y + bh);
-        let child = El::new(Kind::Button { variant, text: o.label.clone(), icon: o.icon.clone(), enabled: o.enabled, square: false, menu: false });
+        let child = El::new(Kind::Button { variant, text: o.label.clone(), icon: o.icon.clone(), enabled: o.enabled, square: false, menu: false, dot: None });
         let child = El { on: el.on.clone(), ..child };
-        button(cx, &child, b, variant, (&o.label, &o.icon, false), o.enabled, false, &format!("{path}/{i}"), Some(radius), stop.clone(), Some((i, on && i == cursor_index)));
+        button(cx, &child, b, variant, (&o.label, &o.icon, false, None), o.enabled, false, &format!("{path}/{i}"), Some(radius), stop.clone(), Some((i, on && i == cursor_index)));
     }
 }
 
@@ -1345,9 +1355,9 @@ fn squares(cx: &mut Cx, el: &El, r: Rect, options: &[super::el::Opt], index: usi
         cx.done(last);
         // The button carries the hover and the hit; the glyph is drawn here,
         // larger than a button's and in the chip's own ink.
-        let child = El::new(Kind::Button { variant: Variant::Ghost, text: o.label.clone(), icon: String::new(), enabled: o.enabled, square: false, menu: false });
+        let child = El::new(Kind::Button { variant: Variant::Ghost, text: o.label.clone(), icon: String::new(), enabled: o.enabled, square: false, menu: false, dot: None });
         let child = El { on: el.on.clone(), ..child };
-        button(cx, &child, b, Variant::Ghost, (&o.label, "", false), o.enabled, false, &format!("{path}/{i}"), Some(radius), stop.clone(), Some((i, false)));
+        button(cx, &child, b, Variant::Ghost, (&o.label, "", false, None), o.enabled, false, &format!("{path}/{i}"), Some(radius), stop.clone(), Some((i, false)));
         if !o.icon.is_empty() {
             let g = icon(cx, &o.icon, Type::Heading);
             let ink = chip.ink.with_alpha(chip.ink.a * alpha);

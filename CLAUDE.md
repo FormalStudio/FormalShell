@@ -465,8 +465,8 @@ committed outputs as JSON, which `dev/remote.sh`, `dev/vm.sh` and
   overlay, a right click cancelling; Timer at 3 picked off its menu and
   kept in state.json, the countdown on its own
   `formalshell:capture-countdown` layer and the live shot clean of it;
-  `screenshot annotate` holding a drag with its handles, resized and moved
-  by drags and taken at its new size by Return; R turning Record on, a
+  `screenshot annotate` holding a drag with its handles and the editor,
+  resized and moved by drags and taken at its new size by Return; R turning Record on, a
   click recording the output, and R in the overlay opened again stopping
   it. The overlay, its tooltip, the open menu, the countdown, the held
   region and Record on are photographed; ride `--light` for the light ones.
@@ -477,8 +477,8 @@ committed outputs as JSON, which `dev/remote.sh`, `dev/vm.sh` and
   at most 240 by 160 a `screenPadding` off the right and bottom edges and
   no toast; a burst at a tenth speed with the card part way in from the
   right; the timeout with the pointer away and the card held past it under
-  the pointer; a click reaching a PATH-shimmed `xdg-open` with the path; a
-  right click's menu and each row clicked (Edit, Copy putting image/png
+  the pointer; a click opening the shot in the editor; a right click's
+  menu and each row clicked (Edit opening the editor, Copy putting image/png
   back on the clipboard, Show in folder, Delete taking the file, Close
   keeping it); two fingers right springing back at 22px and closing at 67,
   a sideways wheel notch closing it, two fingers down deleting the file and
@@ -488,6 +488,24 @@ committed outputs as JSON, which `dev/remote.sh`, `dev/vm.sh` and
   Play rows; a second shot replacing the first; and `screenshot thumbnail`'s
   error strings. The card at rest, mid-slide, the menu, mid-swipe both ways
   and the recording photographed; ride `--light` for the light ones.
+- `capture_annotate.sh` `--capture-annotate`: the screenshot editor (the
+  capture spec's §2) under a real pointer and real keys, read off
+  `screenshot status`'s `editor` over a wallpaper flat grey above and a
+  12px checker below. In place over a held drag: every tool picked by its
+  key and drawn, two markers numbered 1 and 2, a text box typed in white
+  off the Q popover, Z and X through the history, the region moved on bare
+  picture under the stale audit and grown by its handle with every shape's
+  box held, and Return's export read at each shape's pixels (the ink, the
+  highlighter's multiplied red, tesseract reading the text, the mosaic
+  unlike the screen and one colour a block, the spotlight darkening the
+  grey outside it) and against the overlay's own frame over the crop. A
+  window selection with no handles; Copy text off a shot of a foot window
+  reaching the clipboard; the editor on a file opened off the thumbnail,
+  Ctrl+wheel zooming, Space+drag panning, Ctrl+0 fitting and Return
+  writing a rect into the file, and a rect undone (absent from its file)
+  and redone (present); state.json keeping the colour, width and tool.
+  The editor with its shapes, the popover, the resized region and the file
+  zoomed and panned photographed; ride `--light` for the light ones.
 - `card_corner.sh` `--card-corner`: a card's 1px rim at scale 1.25 (g815's
   panel), `layout: sidebar` on a headless second output made at 1.25 over
   a flat light wallpaper, whose cards' right edge lands on a part pixel,

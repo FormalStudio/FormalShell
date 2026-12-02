@@ -160,16 +160,16 @@ pub fn token<S: AsRef<str>>(s: &Space, path: &[S]) -> El {
 }
 
 pub fn button(text: impl Into<String>) -> El {
-    El::new(Kind::Button { variant: Variant::Default, text: text.into(), icon: String::new(), enabled: true, square: false, menu: false })
+    El::new(Kind::Button { variant: Variant::Default, text: text.into(), icon: String::new(), enabled: true, square: false, menu: false, dot: None })
 }
 
 pub fn icon_text_button(glyph: impl Into<String>, text: impl Into<String>) -> El {
-    El::new(Kind::Button { variant: Variant::Default, text: text.into(), icon: glyph.into(), enabled: true, square: false, menu: false })
+    El::new(Kind::Button { variant: Variant::Default, text: text.into(), icon: glyph.into(), enabled: true, square: false, menu: false, dot: None })
 }
 
 /// A ghost button `controlHeight` square.
 pub fn icon_button(glyph: impl Into<String>) -> El {
-    El::new(Kind::Button { variant: Variant::Ghost, text: String::new(), icon: glyph.into(), enabled: true, square: true, menu: false })
+    El::new(Kind::Button { variant: Variant::Ghost, text: String::new(), icon: glyph.into(), enabled: true, square: true, menu: false, dot: None })
 }
 
 /// An icon button that stays down while `on`: filled `primary`, the
@@ -189,7 +189,19 @@ pub fn menu_button(glyph: impl Into<String>, label: impl Into<String>, open: boo
     } else {
         Variant::Ghost
     };
-    El::new(Kind::Button { variant, text: label.into(), icon: glyph.into(), enabled: true, square: false, menu: true })
+    El::new(Kind::Button { variant, text: label.into(), icon: glyph.into(), enabled: true, square: false, menu: true, dot: None })
+}
+
+/// A square ghost button carrying a dot `size` across: a colour, or the
+/// button's own ink when `color` is none.
+pub fn dot_button(color: Option<Rgba>, size: f64) -> El {
+    El::new(Kind::Button { variant: Variant::Ghost, text: String::new(), icon: String::new(), enabled: true, square: true, menu: false, dot: Some((color, size)) })
+}
+
+/// [`menu_button`] with a dot in place of its icon.
+pub fn dot_menu_button(color: Option<Rgba>, size: f64, open: bool) -> El {
+    let variant = if open { Variant::Selected } else { Variant::Ghost };
+    El::new(Kind::Button { variant, text: String::new(), icon: String::new(), enabled: true, square: false, menu: true, dot: Some((color, size)) })
 }
 
 pub fn switch(checked: bool) -> El {

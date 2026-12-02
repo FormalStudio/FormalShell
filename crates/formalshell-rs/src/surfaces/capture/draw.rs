@@ -12,6 +12,7 @@ use fs_theme::style::Role;
 use fs_theme::theme::Theme;
 use vello_cpu::kurbo::Rect;
 
+use super::marks;
 use super::picker::{AUDIO, Cands, EntryKind, Menu, Picker, TIMERS, region};
 use crate::motion::{Animated, Kind as Clock};
 use crate::paint::{Kit, Painter};
@@ -25,6 +26,10 @@ const GRIP: i32 = 8;
 
 pub struct Sheet {
     pub scene: Scene,
+    /// The freeze, the annotations over it, then the rest, each its own
+    /// run of nodes so one changing leaves the others alone.
+    base: Vec<NodeId>,
+    marks: Vec<NodeId>,
     nodes: Vec<NodeId>,
     readout: Ui,
     pub toolbar: Ui,
@@ -40,6 +45,8 @@ impl Sheet {
         let c = Clock::Spatial.curve();
         Self {
             scene: Scene::clear(width, height),
+            base: Vec::new(),
+            marks: Vec::new(),
             nodes: Vec::new(),
             readout: Ui::new(None),
             toolbar: Ui::new(None),
@@ -55,7 +62,7 @@ impl Sheet {
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &mut self,
-        picker: &Picker,
+        picker: &mut Picker,
         c: &Cands,
         origin: (f64, f64),
         frame: Option<&crate::scene::Bitmap>,
@@ -86,22 +93,58 @@ impl Sheet {
         let [x, y, bw, bh] = [0, 1, 2, 3].map(|i| self.sel[i].value(now));
         let animating = self.sel.iter().any(|a| a.running(now));
 
-        let mut p = Painter::new(&mut self.scene, &mut self.nodes, None);
+        let mut p = Painter::new(&mut self.scene, &mut self.base, None);
         // The freeze is the output's native pixels, which the surface draws
         // at: a scaled output's frame lands one to one.
         if let Some(f) = frame {
             p.shape(IRect::new(0, 0, sw, sh), Paint::Picture { image: f.clone(), alpha: 1.0, radius: 0.0 });
         }
+        let anchor = p.last();
+        p.finish();
+        let (xi, yi, wi, hi) = (x.round() as i32, y.round() as i32, bw.round() as i32, bh.round() as i32);
+        let hole = IRect::new(xi, yi, wi, hi);
+        let place = picker.place.as_ref().map(|pl| pl.to(origin));
+        let mut p = Painter::new(&mut self.scene, &mut self.marks, None).after(anchor);
+        if let (Some(ed), Some(to)) = (picker.editor.as_mut(), place) {
+            ed.settle(kit);
+            let canvas = ed.bounds();
+            let pieces = marks::pieces(&mut ed.cache, &ed.doc.shapes, canvas, &ed.base, to, kit);
+            marks::paint(&mut p, &pieces, hole);
+        }
+        let anchor = p.last();
+        p.finish();
+        let picker = &*picker;
+
+        let mut p = Painter::new(&mut self.scene, &mut self.nodes, None).after(anchor);
         let scrim = Rgba::BLACK.with_alpha(0.5);
         let card_box = theme.box_style(Role::Card, Some("opaque"));
         let pad = s.sm;
-        let toolbar_el = toolbar.then(|| toolbar_el(picker, recording, theme));
+        let toolbar_el = toolbar.then(|| match &picker.editor {
+            Some(ed) => ed.toolbar(theme, true),
+            None => toolbar_el(picker, recording, theme),
+        });
         let card = toolbar_el.as_ref().map(|el| {
             let (tw, th) = crate::ui::measure(el, sw as f64, theme, kit);
             let (cw, ch) = ((tw + pad * 2.0).round() as i32, (th + pad * 2.0).round() as i32);
-            IRect::new((sw - cw) / 2, sh - s.screen_padding.round() as i32 - ch, cw, ch)
+            match &picker.editor {
+                // Hugging the selection's foot: under it, over its top when
+                // the screen ends first, and just inside its foot when it
+                // has neither, as a whole output does.
+                Some(_) => {
+                    let gap = s.sm.round() as i32;
+                    let cy = if yi + hi + gap + ch <= sh - gap {
+                        yi + hi + gap
+                    } else if yi - gap - ch >= gap {
+                        yi - gap - ch
+                    } else {
+                        (yi + hi - gap - ch).max(gap)
+                    };
+                    let cx = (xi + (wi - cw) / 2).clamp(gap, (sw - cw - gap).max(gap));
+                    IRect::new(cx, cy, cw, ch)
+                }
+                None => IRect::new((sw - cw) / 2, sh - s.screen_padding.round() as i32 - ch, cw, ch),
+            }
         });
-        let (xi, yi, wi, hi) = (x.round() as i32, y.round() as i32, bw.round() as i32, bh.round() as i32);
         let shown = target.is_some() || self.placed && current.is_some();
         if shown {
             // One frame whose border is the scrim, snapped like the line: four
@@ -119,6 +162,9 @@ impl Sheet {
                     let g = IRect::new(ax.round() as i32 - GRIP / 2, ay.round() as i32 - GRIP / 2, GRIP, GRIP);
                     p.framed(g, fill, 2.0, ink, line as f32);
                 }
+            }
+            if let (Some(ed), Some(to)) = (picker.editor.as_ref(), place) {
+                super::editor::chrome(&mut p, ed, to, hole, kit, theme);
             }
         } else {
             p.rect(IRect::new(0, 0, sw, sh), scrim, 0.0);

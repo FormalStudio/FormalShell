@@ -99,6 +99,7 @@ pub(super) static LIFECYCLE: &[&dyn Owner] = &[
     &Zones,
     &Scrim,
     &Region,
+    &Editing,
     &Polkit,
     &Overlay,
     &Lock,
@@ -126,6 +127,7 @@ pub(super) static INPUT: &[&dyn Owner] = &[
     &Polkit,
     &Overlay,
     &Region,
+    &Editing,
     &Atlas,
     &Profiles,
     &Dock,
@@ -1557,6 +1559,55 @@ impl Owner for Region {
 
     fn counts(&self, app: &App, out: &mut Vec<String>) {
         out.extend(app.pickers.surfaces.iter().map(|p| p.surface.report()));
+    }
+}
+
+/// The screenshot editor on a file.
+struct Editing;
+
+impl Owner for Editing {
+    fn owns(&self, app: &App, surface: &WlSurface) -> Option<Target> {
+        app.edit_owns(surface).then_some(Target::CaptureEdit)
+    }
+
+    fn key(&self, app: &mut App, event: &KeyEvent, _: bool) -> bool {
+        app.edit_key_event(event)
+    }
+
+    fn paste(&self, app: &mut App, text: &str) -> bool {
+        app.edit_paste(text)
+    }
+
+    fn pointer(&self, app: &mut App, e: &PointerEvent, target: Option<Target>) -> Pointer {
+        if target != Some(Target::CaptureEdit) {
+            return Pointer::Pass;
+        }
+        app.edit_pointer(e);
+        Pointer::Taken
+    }
+
+    fn configure(&self, app: &mut App, _: &WlSurface, (width, height): (i32, i32)) {
+        app.edit_configure(width, height);
+    }
+
+    fn frame(&self, app: &mut App, _: &WlSurface, now: Instant) {
+        app.edit_frame(now);
+    }
+
+    fn closed(&self, app: &mut App, _: &WlSurface) {
+        crate::wayland::capture_edit::close_file(app);
+    }
+
+    fn present(&self, app: &mut App, now: Instant) {
+        app.edit_present(now);
+    }
+
+    fn rescaled(&self, app: &mut App) {
+        app.edit_rescaled();
+    }
+
+    fn counts(&self, app: &App, out: &mut Vec<String>) {
+        app.edit_counts(out);
     }
 }
 
