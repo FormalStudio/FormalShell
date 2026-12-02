@@ -54,6 +54,8 @@ pub enum Act {
     Ocr,
     Reselect,
     Fit,
+    /// Done, and the picture pinned over the screen.
+    Pin,
 }
 
 /// The swatches: the table's eight and the wallpaper's `primary`, by
@@ -304,6 +306,7 @@ impl Editor {
             "ctrl+0" => Act::Fit,
             "ctrl+c" => Act::Copy,
             "ctrl+s" => Act::Save,
+            "p" => Act::Pin,
             _ => return Err(format!("unknown key {name}")),
         })
     }
@@ -360,6 +363,7 @@ impl Editor {
             "ocr" => Act::Ocr,
             "save" => Act::Save,
             "copy" => Act::Copy,
+            "pin" => Act::Pin,
             "reselect" => Act::Reselect,
             "fit" => Act::Fit,
             "close" | "cancel" => Act::Cancel,
@@ -437,6 +441,7 @@ impl Editor {
         parts.push(w::icon_button("scan-text").enabled(!self.reading).on("ocr").tip("Copy text"));
         parts.push(w::icon_button("download").on("save").tip("Save"));
         parts.push(w::icon_button("copy").on("copy").tip("Copy"));
+        parts.push(w::icon_button("pin").on("pin").tip("Pin (P)"));
         parts.push(w::separator_vertical());
         parts.push(w::icon_button("x").on("close").tip("Cancel (Escape)"));
         parts.push(w::icon_button("check").variant(Variant::Default).on("done").tip("Done (Return)"));

@@ -745,11 +745,15 @@ runs = ["--lights"]
 # Capture, recording, console
 [[rule]]
 paths = ["crates/formalshell-rs/src/surfaces/capture/**", "crates/formalshell-rs/src/wayland/capture_host.rs", "crates/formalshell-rs/src/wayland/capture_host/**", "crates/formalshell-rs/src/wayland/region.rs", "crates/formalshell-rs/src/services/capture.rs", "crates/formalshell-rs/src/ipc/capture.rs", "crates/formalshell-rs/src/ipc/screenshot.rs", "crates/formalshell-rs/src/wayland/capture_edit.rs", "crates/fs-system/src/capture/**"]
-runs = ["--capture", "--capture --light", "--capture-thumb", "--capture-annotate", "--capture-annotate --light", "--capture-window", "--screenshot", "--ocr"]
+runs = ["--capture", "--capture --light", "--capture-thumb", "--capture-annotate", "--capture-annotate --light", "--capture-window", "--capture-pin", "--screenshot", "--ocr"]
+
+[[rule]]
+paths = ["crates/formalshell-rs/src/wayland/pins.rs", "crates/formalshell-rs/src/surfaces/pin.rs"]
+runs = ["--capture-pin", "--capture-pin --light"]
 
 [[rule]]
 paths = ["crates/formalshell-rs/src/surfaces/thumb.rs", "crates/formalshell-rs/src/wayland/thumb.rs"]
-runs = ["--capture-thumb", "--capture-thumb --light"]
+runs = ["--capture-thumb", "--capture-thumb --light", "--capture-pin"]
 
 [[rule]]
 paths = ["crates/formalshell-rs/src/services/recording.rs", "crates/formalshell-rs/src/wayland/capture_host/record.rs", "crates/formalshell-rs/src/ipc/record.rs"]

@@ -209,6 +209,8 @@ target screenshot
   function status(): string
   function thumbnail(action: string): string
   function edit(path: string): string
+  function pin(path: string): string
+  function unpin(index: int): string
 target capture
   function text(): string
   function color(): string

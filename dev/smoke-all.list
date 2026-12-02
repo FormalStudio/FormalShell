@@ -49,6 +49,8 @@
 --capture-annotate
 --capture-annotate --light
 --capture-window
+--capture-pin
+--capture-pin --light
 --center
 --chevron
 --chevron-quiet

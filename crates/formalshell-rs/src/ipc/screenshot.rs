@@ -1,7 +1,7 @@
 //! `screenshot`: the capture overlay opened, with or without Annotate,
 //! the focused output at once, the overlay's keys and toolbar driven
-//! headless, cancel, the status, the thumbnail's actions, and the editor
-//! on a file.
+//! headless, cancel, the status, the thumbnail's actions, the editor on a
+//! file, and the pinned pictures.
 
 use super::registry::{Function, Json, Reply, Target, Type, Value, ok};
 use crate::surfaces::capture::picker::Scope;
@@ -46,6 +46,16 @@ fn edit(app: &mut App, a: &[Value]) -> Reply {
     crate::wayland::capture_edit::edit_file(app, a[0].str()).map(Json::String)
 }
 
+fn pin(app: &mut App, a: &[Value]) -> Reply {
+    app.pin_file(a[0].str(), None).map(Json::String)
+}
+
+fn unpin(app: &mut App, a: &[Value]) -> Reply {
+    let index = usize::try_from(a[0].int()).map_err(|_| format!("no pin {}", a[0].int()))?;
+    app.pin_close(index)?;
+    ok()
+}
+
 fn status(app: &mut App, _: &[Value]) -> Reply {
     Ok(cap::status(app))
 }
@@ -64,6 +74,8 @@ pub fn target() -> Target<App> {
             Function { name: "status", params: &[], ret: Type::String, call: status },
             Function { name: "thumbnail", params: &[("action", Type::String)], ret: Type::String, call: thumbnail },
             Function { name: "edit", params: &[("path", Type::String)], ret: Type::String, call: edit },
+            Function { name: "pin", params: &[("path", Type::String)], ret: Type::String, call: pin },
+            Function { name: "unpin", params: &[("index", Type::Int)], ret: Type::String, call: unpin },
         ],
     }
 }

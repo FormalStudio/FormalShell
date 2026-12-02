@@ -326,6 +326,11 @@ impl App {
                 cap::thumb_folder(self, &path);
                 self.thumb_leave(Leave::Close, now);
             }
+            "pin" if kind == Kind::Shot => {
+                s.handed = true;
+                self.pin_file(&path, None)?;
+                self.thumb_leave(Leave::Close, now);
+            }
             "gif" => {
                 s.menu = false;
                 s.dirty = true;
@@ -340,7 +345,7 @@ impl App {
                 s.menu = !s.menu;
                 s.dirty = true;
             }
-            _ => return Err(format!("unknown thumbnail action \"{action}\" (open|copy|delete|dismiss|menu)")),
+            _ => return Err(format!("unknown thumbnail action \"{action}\" (open|copy|pin|delete|dismiss|menu)")),
         }
         Ok(())
     }

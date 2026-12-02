@@ -93,6 +93,7 @@ pub(super) static LIFECYCLE: &[&dyn Owner] = &[
     &Osd,
     &Headset,
     &Thumb,
+    &Pins,
     &Profiles,
     &Dock,
     &JoinPreview,
@@ -124,6 +125,7 @@ pub(super) static INPUT: &[&dyn Owner] = &[
     &Reveal,
     &Outgoing,
     &Heads,
+    &Pins,
     &Polkit,
     &Overlay,
     &Region,
@@ -1268,6 +1270,47 @@ impl Owner for Thumb {
 
     fn counts(&self, app: &App, out: &mut Vec<String>) {
         app.thumb_counts(out);
+    }
+}
+
+/// The pinned pictures.
+struct Pins;
+
+impl Owner for Pins {
+    fn owns(&self, app: &App, surface: &WlSurface) -> Option<Target> {
+        app.pin_owns(surface)
+    }
+
+    fn pointer(&self, app: &mut App, e: &PointerEvent, target: Option<Target>) -> Pointer {
+        if app.pin_pointer(e, target) { Pointer::Taken } else { Pointer::Pass }
+    }
+
+    fn key(&self, app: &mut App, event: &KeyEvent, _: bool) -> bool {
+        app.pin_key(event)
+    }
+
+    fn configure(&self, app: &mut App, surface: &WlSurface, size: (i32, i32)) {
+        app.pin_configure(surface, size);
+    }
+
+    fn frame(&self, app: &mut App, surface: &WlSurface, now: Instant) {
+        app.pin_frame(surface, now);
+    }
+
+    fn closed(&self, app: &mut App, surface: &WlSurface) {
+        app.pin_closed(surface);
+    }
+
+    fn present(&self, app: &mut App, _: Instant) {
+        app.pin_present();
+    }
+
+    fn rescaled(&self, app: &mut App) {
+        app.pin_rescaled();
+    }
+
+    fn counts(&self, app: &App, out: &mut Vec<String>) {
+        app.pin_counts(out);
     }
 }
 

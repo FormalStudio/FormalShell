@@ -68,6 +68,9 @@ pub struct Shot {
     window: Option<WindowShot>,
     /// Which path the last window shot took: `frame` or `crop`.
     pub last_window: &'static str,
+    /// The shot in flight goes up as a pin once saved: over the
+    /// selection's global box, or centred.
+    pub pin: Option<Option<Rect>>,
 }
 
 /// A window shot waiting on its frame.
@@ -622,6 +625,9 @@ fn shot_saved(app: &mut App) {
     s.last_error.clear();
     s.last_path = std::mem::take(&mut s.pending_path);
     let path = s.last_path.clone();
+    if let Some(place) = s.pin.take() {
+        let _ = app.pin_file(&path, place);
+    }
     if settings::SCREENSHOT_THUMBNAIL.get(&app.store.config) {
         let output = std::mem::take(&mut app.capture.shot.output);
         app.thumb_request(Request { picture: path.clone(), path, kind: Kind::Shot, output, remove_picture: false, transient: !save, restore: copy });
@@ -640,6 +646,7 @@ fn shot_failed(app: &mut App, why: String) {
     let s = &mut app.capture.shot;
     s.busy = false;
     s.out = None;
+    s.pin = None;
     s.pending_path.clear();
     s.last_error = why.clone();
     eprintln!("ScreenshotIpc: {why}");
@@ -682,6 +689,7 @@ fn on_cancelled(app: &mut App) {
     }
     s.busy = false;
     s.out = None;
+    s.pin = None;
     s.pending_path.clear();
     s.last_cancelled = true;
     s.last_error.clear();
@@ -904,6 +912,7 @@ pub fn status(app: &App) -> Value {
         "overlay": overlay,
         "editor": crate::wayland::capture_edit::status(app),
         "thumbnail": app.thumb_status(),
+        "pins": app.pin_status(),
     })
 }
 
@@ -1248,6 +1257,7 @@ pub fn events(app: &mut App) {
                     cropped(app, generation, result);
                 }
             }
+            Event::Picture { generation, frame } if app.pin_wants(generation) => app.pin_landed(generation, frame),
             Event::Picture { generation, frame } => crate::wayland::capture_edit::picture(app, generation, frame),
             Event::Thumb { generation, picture } => app.thumb_landed(generation, picture),
             Event::Frame { generation, output, frame } => {

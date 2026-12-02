@@ -18,9 +18,10 @@
 # - a click opening the shot in the editor (`screenshot status`'s
 #   `editor` on that path), the card leaving;
 # - a real right click opening the menu (photographed) and a real click on
-#   each row: Edit (the editor on the path), Copy (image/png back on the
-#   clipboard over text set after the shot), Show in folder (the shim gets
-#   the directory), Delete (the file gone) and Close (the file kept);
+#   each row but Pin (--capture-pin's): Edit (the editor on the path), Copy
+#   (image/png back on the clipboard over text set after the shot), Show in
+#   folder (the shim gets the directory), Delete (the file gone) and Close
+#   (the file kept);
 # - two fingers right (`hfinger`): 22px springing back with the card off
 #   its place mid-gesture (photographed) and one popup still up, 67px
 #   closing it; a sideways wheel notch closing it; two fingers down
@@ -302,7 +303,7 @@ leg_capture_thumb_assert() {
   # IPC words.
   grep -q '^error: no thumbnail$' "$d/none-reply.txt" || fail "--capture-thumb: dismiss with nothing up answered $(cat "$d/none-reply.txt")"
   grep -q 'unknown thumbnail action "bogus"' "$d/bogus-reply.txt" || fail "--capture-thumb: an unknown action answered $(cat "$d/bogus-reply.txt")"
-  expect_jq "$d/menu-ipc.json" '.thumbnail.menu.open and ([.thumbnail.menu.rows[].id] == ["edit", "copy", "folder", "delete", "close"])' \
+  expect_jq "$d/menu-ipc.json" '.thumbnail.menu.open and ([.thumbnail.menu.rows[].id] == ["edit", "copy", "pin", "folder", "delete", "close"])' \
     "--capture-thumb: thumbnail menu did not open the shot's rows" .thumbnail.menu
   expect_jq "$d/dismissed.json" '.thumbnail.shown == false' "--capture-thumb: thumbnail dismiss left it up"
 
@@ -331,7 +332,7 @@ leg_capture_thumb_assert() {
   f=$("$jq_bin" -r '.lastPath' "$d/click.json")
   expect_jq "$d/click-editor.json" ".editor.where == \"file\" and .editor.path == \"$f\"" "--capture-thumb: a click did not open $f in the editor" .editor
   expect_jq "$d/click-gone.json" '.thumbnail.shown == false' "--capture-thumb: the card stayed after the click opened it"
-  expect_jq "$d/edit-menu.json" '[.thumbnail.menu.rows[].id] == ["edit", "copy", "folder", "delete", "close"]' "--capture-thumb: the right click's menu" .thumbnail.menu
+  expect_jq "$d/edit-menu.json" '[.thumbnail.menu.rows[].id] == ["edit", "copy", "pin", "folder", "delete", "close"]' "--capture-thumb: the right click's menu" .thumbnail.menu
   "$jq_bin" -e '.thumbnail.menu.card.y + .thumbnail.menu.card.height <= .thumbnail.rect.y' "$d/edit-menu.json" > /dev/null \
     || fail "--capture-thumb: the menu does not sit over the card's top edge: $("$jq_bin" -c '.thumbnail | {rect, menu: .menu.card}' "$d/edit-menu.json")"
   f=$("$jq_bin" -r '.lastPath' "$d/edit.json")

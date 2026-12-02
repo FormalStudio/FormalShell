@@ -72,6 +72,8 @@ enum Out {
     Write { copy: bool },
     /// Only copied, the file left as it was.
     Copy,
+    /// The file written back and pinned.
+    Pin,
 }
 
 #[derive(Default)]
@@ -254,6 +256,10 @@ fn apply(app: &mut App, act: Act, file: bool) -> Result<(), String> {
             Act::Done => Some(None),
             Act::Save => Some(Some((true, false))),
             Act::Copy => Some(Some((false, true))),
+            Act::Pin => {
+                app.capture.shot.pin = Some(None);
+                Some(None)
+            }
             Act::Cancel => return cap::cancel(app, "cancelled from the editor"),
             _ => None,
         };
@@ -285,6 +291,11 @@ fn apply(app: &mut App, act: Act, file: bool) -> Result<(), String> {
         (Act::Done, true) => file_out(app, Out::Write { copy: true }),
         (Act::Save, true) => file_out(app, Out::Write { copy: false }),
         (Act::Copy, true) => file_out(app, Out::Copy),
+        (Act::Pin, true) => file_out(app, Out::Pin),
+        (Act::Pin, false) => {
+            app.capture.shot.pin = Some(app.capture.picker.held.as_ref().map(|h| h.rect()));
+            place_out(app, None);
+        }
         (Act::Done, false) => place_out(app, None),
         (Act::Save, false) => place_out(app, Some((true, false))),
         (Act::Copy, false) => place_out(app, Some((false, true))),
@@ -421,6 +432,9 @@ pub fn exported(app: &mut App, generation: u64, result: &Result<String, String>)
         Out::Ocr => cap::run_ocr_file(app, &path),
         Out::Write { copy: false } => {}
         Out::Write { copy: true } | Out::Copy => cap::copy_png(app, &path),
+        Out::Pin => {
+            let _ = app.pin_file(&path, None);
+        }
     }
     true
 }

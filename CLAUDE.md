@@ -478,9 +478,9 @@ committed outputs as JSON, which `dev/remote.sh`, `dev/vm.sh` and
   no toast; a burst at a tenth speed with the card part way in from the
   right; the timeout with the pointer away and the card held past it under
   the pointer; a click opening the shot in the editor; a right click's
-  menu and each row clicked (Edit opening the editor, Copy putting image/png
-  back on the clipboard, Show in folder, Delete taking the file, Close
-  keeping it); two fingers right springing back at 22px and closing at 67,
+  menu and each row but Pin (`--capture-pin`'s) clicked (Edit opening the
+  editor, Copy putting image/png back on the clipboard, Show in folder,
+  Delete taking the file, Close keeping it); two fingers right springing back at 22px and closing at 67,
   a sideways wheel notch closing it, two fingers down deleting the file and
   putting back the text the clipboard held before the shot; a held press
   dragged onto `dev/droptarget.py`'s window, which logs the shot's file URI
@@ -518,6 +518,20 @@ committed outputs as JSON, which `dev/remote.sh`, `dev/vm.sh` and
   under `debug windowFrames false` the crop off the freeze, `lastWindow`
   `crop` and the covering window's colour over that part. The scene and
   every saved shot are pulled for reading.
+- `capture_pin.sh` `--capture-pin`: pinned pictures (the capture spec's
+  §5) under a real pointer and real keys over a gradient wallpaper with
+  rings on it, read off `screenshot status`'s `pins` and `hyprctl -j
+  layers`: P in the editor over a held drag pinning the shot on the
+  selection's rect, one `formalshell:capture-pin` layer at Top; a held
+  drag on the card moving it by the drag and a wheel notch down zooming it
+  out about the pointer; the pointer on it showing the close button and a
+  click there closing it; `screenshot pin <path>` centring one on the
+  output, the thumbnail menu's Pin row centring a second off a region
+  shot, dragged left of the first, and neither committing in 3s at rest;
+  a click on one then Escape closing that one, `screenshot unpin 0` the
+  other, and the two words' error strings. The pin from the editor, the
+  hovered pin and the two pins photographed; ride `--light` for the light
+  ones.
 - `card_corner.sh` `--card-corner`: a card's 1px rim at scale 1.25 (g815's
   panel), `layout: sidebar` on a headless second output made at 1.25 over
   a flat light wallpaper, whose cards' right edge lands on a part pixel,

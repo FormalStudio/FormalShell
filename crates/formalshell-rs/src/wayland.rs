@@ -43,6 +43,7 @@ pub mod overview;
 mod owner;
 mod pacing;
 pub mod switcher;
+mod pins;
 mod thumb;
 mod toasts;
 mod tray_menu;
@@ -193,6 +194,8 @@ enum Target {
     Headset,
     /// The capture thumbnail's card.
     Thumb,
+    /// A pinned picture, by its id.
+    Pin(u64),
     Profiles,
     Dock,
     /// The strip the pointer rests on to bring the dock out.
@@ -261,6 +264,7 @@ pub struct App {
     osd: osd::Osd,
     headset: headset::Headset,
     thumb: thumb::Thumb,
+    pins: pins::Pins,
     /// The power profile pill beside the Settings tiles (`profiles.rs`).
     profiles: Option<profiles::Pill>,
     dock: dock::Dock,
@@ -388,6 +392,7 @@ impl App {
             osd: osd::Osd::default(),
             headset: headset::Headset::default(),
             thumb: thumb::Thumb::bind(globals, qh),
+            pins: pins::Pins::default(),
             profiles: None,
             dock: dock::Dock::default(),
             thumbnails: capture::Capture::bind(globals, qh),
@@ -1461,9 +1466,13 @@ impl PointerHandler for App {
 }
 
 impl KeyboardHandler for App {
-    fn enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: &wl_surface::WlSurface, _: u32, _: &[u32], _: &[Keysym]) {}
+    fn enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, surface: &wl_surface::WlSurface, _: u32, _: &[u32], _: &[Keysym]) {
+        self.pin_keyboard(surface, true);
+    }
 
-    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: &wl_surface::WlSurface, _: u32) {}
+    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, surface: &wl_surface::WlSurface, _: u32) {
+        self.pin_keyboard(surface, false);
+    }
 
     fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, event: KeyEvent) {
         self.key_event_from(event, false);

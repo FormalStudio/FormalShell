@@ -30,7 +30,7 @@ pub const FIT: (f64, f64) = (240.0, 160.0);
 /// read): 16:9 in the box.
 pub const BLANK: (i32, i32) = (240, 135);
 /// The most rows a menu holds.
-const ROWS: f64 = 5.0;
+const ROWS: f64 = 6.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -55,9 +55,10 @@ pub struct Row {
     pub label: &'static str,
 }
 
-const SHOT: [Row; 5] = [
+const SHOT: [Row; 6] = [
     Row { id: "edit", glyph: "square-pen", label: "Edit" },
     Row { id: "copy", glyph: "copy", label: "Copy" },
+    Row { id: "pin", glyph: "pin", label: "Pin" },
     Row { id: "folder", glyph: "folder-open", label: "Show in folder" },
     Row { id: "delete", glyph: "trash-2", label: "Delete" },
     Row { id: "close", glyph: "x", label: "Close" },
@@ -78,12 +79,12 @@ pub fn rows(kind: Kind) -> &'static [Row] {
     }
 }
 
-fn card_box(theme: &Theme) -> fs_theme::style::BoxStyle<Rgba> {
+pub fn card_box(theme: &Theme) -> fs_theme::style::BoxStyle<Rgba> {
     theme.box_style(Role::Card, Some("opaque"))
 }
 
 /// How far the card's cast reaches past it.
-fn cast(theme: &Theme) -> f64 {
+pub fn cast(theme: &Theme) -> f64 {
     fs_theme::style::geometry::cast_pad(&card_box(theme).casts)
 }
 
@@ -202,7 +203,7 @@ mod tests {
 
     #[test]
     fn each_kind_has_its_own_rows_and_both_close() {
-        assert_eq!(rows(Kind::Shot).iter().map(|r| r.id).collect::<Vec<_>>(), ["edit", "copy", "folder", "delete", "close"]);
+        assert_eq!(rows(Kind::Shot).iter().map(|r| r.id).collect::<Vec<_>>(), ["edit", "copy", "pin", "folder", "delete", "close"]);
         assert_eq!(rows(Kind::Recording).iter().map(|r| r.id).collect::<Vec<_>>(), ["play", "gif", "folder", "delete", "close"]);
     }
 }

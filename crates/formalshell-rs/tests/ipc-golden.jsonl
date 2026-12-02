@@ -390,6 +390,11 @@
 {"argv":["call","screenshot","thumbnail"],"live":true,"stdout":"Too few arguments provided (1 required but 0 were provided.)\nFunction definition: function thumbnail(action: string): string\n","stderr":"","exit":0}
 {"argv":["call","screenshot","edit","/tmp/shot.png"],"live":true,"stdout":"edit /tmp/shot.png\n","stderr":"","exit":0}
 {"argv":["call","screenshot","edit"],"live":true,"stdout":"Too few arguments provided (1 required but 0 were provided.)\nFunction definition: function edit(path: string): string\n","stderr":"","exit":0}
+{"argv":["call","screenshot","pin","/tmp/shot.png"],"live":true,"stdout":"/tmp/shot.png\n","stderr":"","exit":0}
+{"argv":["call","screenshot","pin"],"live":true,"stdout":"Too few arguments provided (1 required but 0 were provided.)\nFunction definition: function pin(path: string): string\n","stderr":"","exit":0}
+{"argv":["call","screenshot","unpin","0"],"live":true,"stdout":"ok\n","stderr":"","exit":0}
+{"argv":["call","screenshot","unpin","x"],"live":true,"stdout":"Unable to parse argument 1 as \"int\". Provided argument: \"x\"\nFunction definition: function unpin(index: int): string\n","stderr":"","exit":0}
+{"argv":["call","screenshot","thumbnail","pin"],"live":true,"stdout":"ok\n","stderr":"","exit":0}
 {"argv":["show","screenshot"],"live":true,"stdout":"","stderr":"The following argument was not expected: screenshot\nRun with --help for more information.\n","exit":109}
 {"argv":["call","capture","text"],"live":true,"stdout":"ok\n","stderr":"","exit":0}
 {"argv":["call","capture","textAt","0,0 10x10"],"live":true,"stdout":"textAt 0,0 10x10\n","stderr":"","exit":0}
