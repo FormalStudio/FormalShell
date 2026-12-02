@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use calloop::timer::{TimeoutAction, Timer};
 use fs_types::{IRect, Rect};
+use smithay_client_toolkit::compositor::Region;
 use smithay_client_toolkit::reexports::client::protocol::wl_surface;
 use smithay_client_toolkit::reexports::protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
@@ -39,6 +40,9 @@ pub struct PickerSurface {
     /// A timed capture's chip rather than the overlay.
     pub countdown: bool,
     pub(super) dirty: bool,
+    /// The box a long shot cut out of the input region, in surface
+    /// coordinates.
+    cut: Option<IRect>,
 }
 
 /// Where the left button went down, in global coordinates, and what it
@@ -171,6 +175,7 @@ impl App {
                     sheet: Sheet::new(w, h),
                     countdown: false,
                     dirty: true,
+                    cut: None,
                 });
             }
             crate::trace::mapped(crate::trace::Surface::CapturePicker, crate::trace::State::Mapped);
@@ -188,6 +193,7 @@ impl App {
                     sheet: Sheet::new(w, h),
                     countdown: true,
                     dirty: true,
+                    cut: None,
                 });
             }
         }
@@ -232,10 +238,31 @@ impl App {
         let c = cap::cands(self);
         let toolbar = self.picker_toolbar_output();
         let recording = self.capture.rec.active();
+        let holes: Vec<(String, Rect)> = self.pickers.surfaces.iter().filter_map(|p| Some((p.output.clone(), crate::wayland::capture_scroll::hole(self, &p.output)?))).collect();
         let qh = self.qh.clone();
         let theme = &self.store.theme.theme;
         let kit = &mut self.kit;
+        let long = self.capture.scroll.long.as_ref().map(|l| (l.output.as_str(), &l.view));
         for p in &mut self.pickers.surfaces {
+            // A long shot's hole lets the pointer through to the app under it.
+            let cut = holes.iter().find(|(o, _)| *o == p.output).map(|(_, r)| {
+                let (x0, y0) = ((r.x - p.origin.0).round() as i32, (r.y - p.origin.1).round() as i32);
+                IRect::new(x0, y0, (r.x + r.width - p.origin.0).round() as i32 - x0, (r.y + r.height - p.origin.1).round() as i32 - y0)
+            });
+            if cut != p.cut {
+                match cut {
+                    Some(h) => {
+                        if let Ok(region) = Region::new(&self.compositor) {
+                            region.add(0, 0, p.sheet.scene.size.w, p.sheet.scene.size.h);
+                            region.subtract(h.x, h.y, h.w, h.h);
+                            p.surface.layer.set_input_region(Some(region.wl_region()));
+                        }
+                    }
+                    None => p.surface.layer.set_input_region(None),
+                }
+                p.cut = cut;
+                p.dirty = true;
+            }
             if !p.dirty {
                 continue;
             }
@@ -245,7 +272,8 @@ impl App {
             } else {
                 let frame = self.capture.picker.frames.get(&p.output).and_then(|f| f.clone());
                 let bar = toolbar.as_deref() == Some(p.output.as_str());
-                p.sheet.draw(&mut self.capture.picker, &c, p.origin, frame.as_ref(), bar, recording, theme, kit, now)
+                let live = long.filter(|(o, _)| *o == p.output).map(|(_, v)| v);
+                p.sheet.draw(&mut self.capture.picker, &c, p.origin, frame.as_ref(), bar, recording, live, theme, kit, now)
             };
             p.dirty = animating;
             p.surface.present(&mut p.sheet.scene, animating, &qh);
@@ -280,6 +308,9 @@ impl App {
                 let picker = &mut self.capture.picker;
                 if on_toolbar {
                     self.pickers.press = Some(Press { x: gx, y: gy, on: hit.map(|h| h.path), grab: false, edit: false });
+                    return;
+                }
+                if self.capture.scroll.long.is_some() {
                     return;
                 }
                 if picker.editor.is_some() {
@@ -335,7 +366,21 @@ impl App {
                 }
             }
             PointerEventKind::Axis { vertical, .. } => {
-                if on_toolbar || self.capture.picker.editor.is_some() {
+                if on_toolbar || self.capture.scroll.long.is_some() {
+                    return;
+                }
+                if self.capture.picker.editor.is_some() {
+                    // A wheel inside the held selection starts a long shot.
+                    let inside = self.capture.picker.held.as_ref().is_some_and(|h| h.entry.kind != crate::surfaces::capture::picker::EntryKind::Output && h.rect().contains(gx, gy));
+                    if inside {
+                        self.pickers.wheel += crate::scroll::notches(&vertical);
+                        if self.pickers.wheel.abs() >= 1.0 {
+                            self.pickers.wheel = 0.0;
+                            if let Err(why) = crate::wayland::capture_scroll::start(self) {
+                                eprintln!("RegionPicker: long shot: {why}");
+                            }
+                        }
+                    }
                     return;
                 }
                 self.pickers.wheel += crate::scroll::notches(&vertical);
@@ -405,6 +450,14 @@ impl App {
     pub(super) fn picker_key_event(&mut self, event: &KeyEvent) -> bool {
         if !self.capture.picker.open {
             return false;
+        }
+        if crate::wayland::capture_scroll::active(self) {
+            let _ = match event.keysym {
+                Keysym::Escape => crate::wayland::capture_scroll::cancel(self),
+                Keysym::Return | Keysym::KP_Enter => crate::wayland::capture_scroll::finish(self),
+                _ => Ok(()),
+            };
+            return true;
         }
         if self.capture.picker.editor.is_some() && self.capture.picker.menu == crate::surfaces::capture::picker::Menu::None {
             return crate::wayland::capture_edit::place_key_event(self, event);

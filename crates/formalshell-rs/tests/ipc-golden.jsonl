@@ -396,6 +396,10 @@
 {"argv":["call","screenshot","edit"],"live":true,"stdout":"Too few arguments provided (1 required but 0 were provided.)\nFunction definition: function edit(path: string): string\n","stderr":"","exit":0}
 {"argv":["call","screenshot","pin","/tmp/shot.png"],"live":true,"stdout":"/tmp/shot.png\n","stderr":"","exit":0}
 {"argv":["call","screenshot","pin"],"live":true,"stdout":"Too few arguments provided (1 required but 0 were provided.)\nFunction definition: function pin(path: string): string\n","stderr":"","exit":0}
+{"argv":["call","screenshot","scroll","start"],"live":true,"stdout":"ok\n","stderr":"","exit":0}
+{"argv":["call","screenshot","scroll","finish"],"live":true,"stdout":"ok\n","stderr":"","exit":0}
+{"argv":["call","screenshot","scroll","cancel"],"live":true,"stdout":"ok\n","stderr":"","exit":0}
+{"argv":["call","screenshot","scroll"],"live":true,"stdout":"Too few arguments provided (1 required but 0 were provided.)\nFunction definition: function scroll(action: string): string\n","stderr":"","exit":0}
 {"argv":["call","screenshot","unpin","0"],"live":true,"stdout":"ok\n","stderr":"","exit":0}
 {"argv":["call","screenshot","unpin","x"],"live":true,"stdout":"Unable to parse argument 1 as \"int\". Provided argument: \"x\"\nFunction definition: function unpin(index: int): string\n","stderr":"","exit":0}
 {"argv":["call","screenshot","thumbnail","pin"],"live":true,"stdout":"ok\n","stderr":"","exit":0}

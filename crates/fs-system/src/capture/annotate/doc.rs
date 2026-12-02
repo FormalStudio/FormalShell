@@ -66,6 +66,12 @@ pub struct Doc {
 }
 
 impl Doc {
+    /// A fresh document over `shapes`, its history empty.
+    pub fn with_shapes(shapes: Vec<Shape>) -> Self {
+        let next = shapes.iter().map(|s| s.id).max().unwrap_or(0);
+        Self { shapes, next, ..Self::default() }
+    }
+
     pub fn shape(&self, id: u64) -> Option<&Shape> {
         self.shapes.iter().find(|s| s.id == id)
     }

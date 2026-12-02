@@ -53,6 +53,8 @@
 --capture-window
 --capture-pin
 --capture-pin --light
+--capture-scroll
+--capture-scroll --light
 --center
 --chevron
 --chevron-quiet

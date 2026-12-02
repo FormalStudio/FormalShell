@@ -53,14 +53,16 @@ pub struct FileEdit {
     /// Space held: a left drag pans.
     space: bool,
     wheel: f64,
-    /// A window shot's frame rather than a file: Done, Save and Copy go
+    /// A shot's picture rather than a file: Done, Save and Copy go
     /// through the shot's output step and Cancel cancels the shot.
     shot: bool,
+    /// A window's picture, written on the window shadow's margin.
+    window: bool,
 }
 
 impl FileEdit {
-    fn new(path: String, generation: u64, output: String, shot: bool) -> Self {
-        Self { path, editor: None, view: View::default(), generation, surface: None, sheet: FileSheet::new(1, 1), output, dirty: true, press: None, space: false, wheel: 0.0, shot }
+    fn new(path: String, generation: u64, output: String, shot: bool, window: bool) -> Self {
+        Self { path, editor: None, view: View::default(), generation, surface: None, sheet: FileSheet::new(1, 1), output, dirty: true, press: None, space: false, wheel: 0.0, shot, window }
     }
 }
 
@@ -385,8 +387,8 @@ fn remember(app: &mut App, file: bool) {
 
 /// The picture's box `crop` with every annotation over it, for the pool.
 fn export_of(app: &mut App, file: bool, crop: Option<(i32, i32, i32, i32)>, dest: String) -> Option<Export> {
-    let shot = file && app.capture_edit.file.as_ref().is_some_and(|f| f.shot);
-    let shadow = if shot { cap::window_shadow(app) } else { Vec::new() };
+    let window = file && app.capture_edit.file.as_ref().is_some_and(|f| f.shot && f.window);
+    let shadow = if window { cap::window_shadow(app) } else { Vec::new() };
     let kit = &mut app.kit;
     let ed = if file { app.capture_edit.file.as_mut().and_then(|f| f.editor.as_mut()) } else { app.capture.picker.editor.as_mut() }?;
     ed.commit_text();
@@ -438,11 +440,21 @@ fn shot_out(app: &mut App, out: Option<(bool, bool)>) {
 
 /// A window shot's frame with Annotate on: the editor on it as on a file,
 /// on the output the window was taken on.
-pub fn shot_open(app: &mut App, frame: crate::scene::Bitmap, output: String) {
+pub fn shot_open(app: &mut App, frame: crate::scene::Bitmap, output: String, window: bool) {
     close_file(app);
     let g = app.capture.generation();
-    app.capture_edit.file = Some(FileEdit::new(app.capture.shot.pending_path.clone(), g, output, true));
+    app.capture_edit.file = Some(FileEdit::new(app.capture.shot.pending_path.clone(), g, output, true, window));
     picture(app, g, Some(frame));
+}
+
+/// A long shot's annotations onto the editor just opened on its strip,
+/// with a history of their own.
+pub fn adopt(app: &mut App, shapes: Vec<fs_system::capture::annotate::Shape>) {
+    let Some(f) = app.capture_edit.file.as_mut() else { return };
+    if let Some(ed) = f.editor.as_mut() {
+        ed.doc = fs_system::capture::annotate::Doc::with_shapes(shapes);
+        f.dirty = true;
+    }
 }
 
 /// Copy text: the picture as it stands through tesseract.
@@ -526,7 +538,7 @@ pub fn edit_file(app: &mut App, path: &str) -> Result<String, String> {
     close_file(app);
     let g = app.capture.generation();
     let output = app.store.compositor.snapshot.focused_output_name.clone();
-    app.capture_edit.file = Some(FileEdit::new(path.clone(), g, output, false));
+    app.capture_edit.file = Some(FileEdit::new(path.clone(), g, output, false, false));
     let load = path.clone();
     app.runtime.service(move |ctx| svc::load(ctx, g, load));
     Ok(path)

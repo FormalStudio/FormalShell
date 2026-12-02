@@ -19,6 +19,7 @@ mod caffeinate;
 pub mod capture;
 pub mod capture_edit;
 pub mod capture_host;
+pub mod capture_scroll;
 mod console;
 mod dock;
 pub(crate) mod desktop_clock;

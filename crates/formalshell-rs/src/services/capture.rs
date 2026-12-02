@@ -39,6 +39,8 @@ pub enum Job {
     Player,
     Palette,
     Gif,
+    /// A long shot's frame of a region.
+    ScrollGrab,
     /// A shot or a recording handed to `xdg-open`.
     Open,
     Quiet,

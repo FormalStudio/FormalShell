@@ -123,6 +123,7 @@ pub struct Capture {
     pub grab: Grab,
     pub rec: record::Rec,
     pub picker: Picker,
+    pub scroll: crate::wayland::capture_scroll::Scroll,
 }
 
 impl Capture {
@@ -539,7 +540,7 @@ pub fn window_frame_changed(app: &mut App) {
     if matches!(w.fallback, Fallback::Hold(_)) {
         picker_done(app);
         let output = app.capture.shot.output.clone();
-        return crate::wayland::capture_edit::shot_open(app, frame, output);
+        return crate::wayland::capture_edit::shot_open(app, frame, output, true);
     }
     let shadow = window_shadow(app);
     let (w, h) = frame.size();
@@ -795,6 +796,7 @@ pub fn overlay_close(app: &mut App, _reason: &str) -> Result<(), String> {
 
 /// Tears the overlay down, whatever comes next.
 pub fn picker_done(app: &mut App) {
+    crate::wayland::capture_scroll::abandon(app);
     let p = &mut app.capture.picker;
     p.open = false;
     p.pending_freezes = 0;
@@ -807,6 +809,13 @@ pub fn picker_done(app: &mut App) {
 /// A key for the open overlay or editor, as the keyboard sends it or
 /// headless.
 pub fn key(app: &mut App, name: &str) -> Result<(), String> {
+    if crate::wayland::capture_scroll::active(app) {
+        return match name {
+            "return" => crate::wayland::capture_scroll::finish(app),
+            "escape" => crate::wayland::capture_scroll::cancel(app),
+            _ => Err(format!("key {name} does nothing in a long shot")),
+        };
+    }
     if crate::wayland::capture_edit::open(app) {
         return crate::wayland::capture_edit::key(app, name);
     }
@@ -837,6 +846,13 @@ pub fn key(app: &mut App, name: &str) -> Result<(), String> {
 /// (`timer-<seconds>`, `audio-<mode>`), `done` and `close`, or the
 /// editor's words while it is up.
 pub fn tool(app: &mut App, name: &str) -> Result<(), String> {
+    if crate::wayland::capture_scroll::active(app) {
+        return match name {
+            "finish" | "done" => crate::wayland::capture_scroll::finish(app),
+            "cancel" | "close" => crate::wayland::capture_scroll::cancel(app),
+            _ => Err(format!("unknown tool \"{name}\" in a long shot (finish|cancel)")),
+        };
+    }
     if crate::wayland::capture_edit::open(app) {
         return crate::wayland::capture_edit::tool(app, name);
     }
@@ -925,6 +941,7 @@ pub fn status(app: &App) -> Value {
         },
         "overlay": overlay,
         "editor": crate::wayland::capture_edit::status(app),
+        "scroll": crate::wayland::capture_scroll::status(app),
         "thumbnail": app.thumb_status(),
         "pins": app.pin_status(),
     })
@@ -1372,6 +1389,7 @@ pub fn events(app: &mut App) {
                     Job::Freeze => freeze_exit(app, e),
                     Job::GrabSlurp | Job::OcrGrab | Job::TextCopy | Job::Pick | Job::Copy => grab_exit(app, e),
                     Job::Open => open_exit(app, e),
+                    Job::ScrollGrab => crate::wayland::capture_scroll::grabbed(app, e),
                     Job::Quiet => {}
                     _ => record::exit(app, e),
                 }

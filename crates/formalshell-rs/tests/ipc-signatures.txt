@@ -211,6 +211,7 @@ target screenshot
   function edit(path: string): string
   function pin(path: string): string
   function unpin(index: int): string
+  function scroll(action: string): string
 target capture
   function text(): string
   function color(): string

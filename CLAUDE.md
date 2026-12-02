@@ -83,7 +83,9 @@ pipewire, PAM or Wayland to link.
   which pins `FS_RIG=g815`) are refused and left out of its run lists, as
   are the `vm_only` legs. `--menu-hover` (its drive outruns the 40s
   frame) and `--lyrics` (the lit row reads as still moving at a burst's
-  end) fail there on timing alone; read them on g815. Release tarballs and
+  end) fail there on timing alone, and `--capture-scroll` too: that
+  guest's Hyprland 0.56 never hands the pager the wheel through the
+  overlay's cut input region (g815's 0.57 does); read them on g815. Release tarballs and
   the hosts' fspec packages build on g815 only; shipping waits for it.
 - **The default check for a change is `just smoke-affected [base]`** (or
   `just smoke <flags>` for the legs you know it touches). It diffs against
@@ -556,6 +558,23 @@ committed outputs as JSON, which `dev/remote.sh`, `dev/vm.sh` and
   other, and the two words' error strings. The pin from the editor, the
   hovered pin and the two pins photographed; ride `--light` for the light
   ones.
+- `capture_scroll.sh` `--capture-scroll`: a long shot (the capture spec's
+  §6) over a floating foot running a pager of the leg's own (a two-line
+  header and a status line holding still over 400 numbered rows, a row a
+  wheel notch off foot's SGR mouse reports), on real notches and real
+  keys: a region dragged over it under `screenshot annotate ""` with a
+  rect drawn, one notch inside the selection starting the shot (`screenshot
+  status`'s `scroll` capturing, source region) and the notches after it
+  reaching the pager through the overlay's cut input region; scrolling
+  back growing nothing; forty notches at once dropped with the "scroll
+  back to recover overlap" reason and thirty-nine back joining again;
+  three seconds idle still capturing; the strip card's Finish clicked
+  opening the file-style editor with the rect carried, Return writing a
+  picture the strip's size in which tesseract reads every row once and in
+  order, the header and the status line once each; a second shot
+  cancelled by Escape with the selection and the rect as they were. The
+  strip card, the file-style card, the restored overlay and the picture
+  are pulled; ride `--light` for the light card.
 - `card_corner.sh` `--card-corner`: a card's 1px rim at scale 1.25 (g815's
   panel), `layout: sidebar` on a headless second output made at 1.25 over
   a flat light wallpaper, whose cards' right edge lands on a part pixel,

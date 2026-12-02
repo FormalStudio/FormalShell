@@ -1,7 +1,7 @@
 //! `screenshot`: the capture overlay opened, with or without Annotate,
 //! the focused output at once, the overlay's keys and toolbar driven
 //! headless, cancel, the status, the thumbnail's actions, the editor on a
-//! file, and the pinned pictures.
+//! file, the pinned pictures, and a long shot's start, finish and cancel.
 
 use super::registry::{Function, Json, Reply, Target, Type, Value, ok};
 use crate::surfaces::capture::picker::Scope;
@@ -56,6 +56,11 @@ fn unpin(app: &mut App, a: &[Value]) -> Reply {
     ok()
 }
 
+fn scroll(app: &mut App, a: &[Value]) -> Reply {
+    crate::wayland::capture_scroll::act(app, a[0].str())?;
+    ok()
+}
+
 fn status(app: &mut App, _: &[Value]) -> Reply {
     Ok(cap::status(app))
 }
@@ -76,6 +81,7 @@ pub fn target() -> Target<App> {
             Function { name: "edit", params: &[("path", Type::String)], ret: Type::String, call: edit },
             Function { name: "pin", params: &[("path", Type::String)], ret: Type::String, call: pin },
             Function { name: "unpin", params: &[("index", Type::Int)], ret: Type::String, call: unpin },
+            Function { name: "scroll", params: &[("action", Type::String)], ret: Type::String, call: scroll },
         ],
     }
 }

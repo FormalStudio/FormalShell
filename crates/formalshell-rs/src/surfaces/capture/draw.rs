@@ -13,6 +13,7 @@ use fs_theme::theme::Theme;
 use vello_cpu::kurbo::Rect;
 
 use super::marks;
+use crate::wayland::capture_scroll::View;
 use super::picker::{AUDIO, Cands, EntryKind, Menu, Picker, Scope, TIMERS, region};
 use crate::motion::{Animated, Kind as Clock};
 use crate::paint::{Kit, Painter};
@@ -58,7 +59,9 @@ impl Sheet {
 
     /// Lays out and paints; true while the selection box is travelling.
     /// `toolbar` is whether this screen carries the toolbar, `recording`
-    /// whether a recording runs, which the Record button then stops.
+    /// whether a recording runs, which the Record button then stops. `live`
+    /// is a long shot on this screen: the hole then shows the screen itself,
+    /// which the shot reads, and the strip card stands clear of it.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &mut self,
@@ -68,6 +71,7 @@ impl Sheet {
         frame: Option<&crate::scene::Bitmap>,
         toolbar: bool,
         recording: bool,
+        live: Option<&View>,
         theme: &Theme,
         kit: &mut Kit,
         now: Instant,
@@ -96,7 +100,7 @@ impl Sheet {
         let mut p = Painter::new(&mut self.scene, &mut self.base, None);
         // The freeze is the output's native pixels, which the surface draws
         // at: a scaled output's frame lands one to one.
-        if let Some(f) = frame {
+        if let Some(f) = frame.filter(|_| live.is_none()) {
             p.shape(IRect::new(0, 0, sw, sh), Paint::Picture { image: f.clone(), alpha: 1.0, radius: 0.0 });
         }
         let anchor = p.last();
@@ -105,7 +109,7 @@ impl Sheet {
         let hole = IRect::new(xi, yi, wi, hi);
         let place = picker.place.as_ref().map(|pl| pl.to(origin));
         let mut p = Painter::new(&mut self.scene, &mut self.marks, None).after(anchor);
-        if let (Some(ed), Some(to)) = (picker.editor.as_mut(), place) {
+        if let (Some(ed), Some(to), None) = (picker.editor.as_mut(), place, live) {
             ed.settle(kit);
             let canvas = ed.bounds();
             let pieces = marks::pieces(&mut ed.cache, &ed.doc.shapes, canvas, &ed.base, to, kit);
@@ -119,13 +123,19 @@ impl Sheet {
         let scrim = Rgba::BLACK.with_alpha(0.5);
         let card_box = theme.box_style(Role::Card, Some("opaque"));
         let pad = s.sm;
-        let toolbar_el = toolbar.then(|| match &picker.editor {
-            Some(ed) => ed.toolbar(theme, true),
-            None => toolbar_el(picker, recording, theme),
-        });
+        let toolbar_el = match live {
+            Some(v) => Some(strip_el(v, theme)),
+            None => toolbar.then(|| match &picker.editor {
+                Some(ed) => ed.toolbar(theme, true),
+                None => toolbar_el(picker, recording, theme),
+            }),
+        };
         let card = toolbar_el.as_ref().map(|el| {
             let (tw, th) = crate::ui::measure(el, sw as f64, theme, kit);
             let (cw, ch) = ((tw + pad * 2.0).round() as i32, (th + pad * 2.0).round() as i32);
+            if live.is_some() {
+                return strip_card(IRect::new(xi, yi, wi, hi), (cw, ch), (sw, sh), s.screen_padding.round() as i32);
+            }
             match &picker.editor {
                 // Hugging the selection's foot: under it, over its top when
                 // the screen ends first, and just inside its foot when it
@@ -154,7 +164,7 @@ impl Sheet {
             let ink = theme.colors.get(if picker.record { ColorRole::Destructive } else { ColorRole::Primary });
             let line = theme.border_width.round().max(1.0) as i32;
             p.framed(IRect::new(xi - line, yi - line, wi + line * 2, hi + line * 2), Rgba::TRANSPARENT, 0.0, ink, line as f32);
-            if picker.held.as_ref().is_some_and(|h| h.handles()) {
+            if live.is_none() && picker.held.as_ref().is_some_and(|h| h.handles()) {
                 let fill = theme.colors.get(ColorRole::Background);
                 let r = region(fs_types::Rect::new(x, y, bw, bh));
                 for h in Handle::GRIPS {
@@ -163,7 +173,7 @@ impl Sheet {
                     p.framed(g, fill, 2.0, ink, line as f32);
                 }
             }
-            if let (Some(ed), Some(to)) = (picker.editor.as_ref(), place) {
+            if let (Some(ed), Some(to), None) = (picker.editor.as_ref(), place, live) {
                 super::editor::chrome(&mut p, ed, to, hole, kit, theme);
             }
         } else {
@@ -180,7 +190,7 @@ impl Sheet {
         let mut drawn_animating = false;
         self.readout.anchor = anchor;
         self.toolbar.anchor = anchor;
-        match current.as_ref().filter(|_| shown).and_then(|e| e.rect.map(|r| (r, e))) {
+        match current.as_ref().filter(|_| shown && live.is_none()).and_then(|e| e.rect.map(|r| (r, e))) {
             Some((r, e)) => {
                 let label = if e.kind == EntryKind::Drag { "" } else { e.label.as_str() };
                 // An elided label takes all the width it is offered, so the
@@ -229,6 +239,47 @@ impl Sheet {
         let (cx, cy) = (card.x as f64 + px, card.y as f64 + (card.h as f64 - th) / 2.0);
         self.toolbar.draw(&el, Rect::new(cx, cy, cx + tw, cy + th), None, 1.0, theme, kit, &mut self.scene, now).animating
     }
+}
+
+/// A long shot's card: the strip so far, newest rows at its foot, what it
+/// holds or why the last frame was left out, Cancel and Finish.
+fn strip_el(v: &View, theme: &Theme) -> El {
+    let s = &theme.space;
+    let (image, (pw, ph)) = match &v.preview {
+        Some((b, size)) => (Some(b.clone()), *size),
+        None => (None, (s.picker_tile, s.picker_tile * 0.5)),
+    };
+    let words = if v.finishing {
+        "Stitching".to_string()
+    } else if v.frames == 0 {
+        "Scroll to capture".to_string()
+    } else {
+        format!("{} frames, {} px", v.frames, v.rows)
+    };
+    let mut parts = vec![w::tile_picture(image, pw, ph, false, false, None), w::caption(words)];
+    if !v.reason.is_empty() && !v.finishing {
+        parts.push(w::caption(v.reason.clone()).ink(Ink::Destructive));
+    }
+    let actions = w::row(s.xs, vec![
+        w::spacer(),
+        w::icon_button("x").on("cancel").tip("Cancel (Escape)"),
+        w::icon_text_button("check", "Finish").on("finish").tip("Finish (Return)"),
+    ]);
+    parts.push(actions);
+    w::column(s.xs, parts).width(crate::ui::Size::Px(pw))
+}
+
+/// The strip card's box: the first corner of the screen, bottom right then
+/// bottom left, top right and top left, that keeps clear of the hole, since
+/// a region's frames are read off the screen and would carry it.
+fn strip_card(hole: IRect, (cw, ch): (i32, i32), (sw, sh): (i32, i32), pad: i32) -> IRect {
+    let clear = IRect::new(hole.x - 2, hole.y - 2, hole.w + 4, hole.h + 4);
+    let (l, r, t, b) = (pad, sw - pad - cw, pad, sh - pad - ch);
+    [(r, b), (l, b), (r, t), (l, t)]
+        .into_iter()
+        .map(|(x, y)| IRect::new(x, y, cw, ch))
+        .find(|c| !c.intersects(&clear))
+        .unwrap_or(IRect::new(r, b, cw, ch))
 }
 
 fn readout(r: fs_types::Rect, label: &str, elide: bool, theme: &Theme) -> El {
