@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
-use fs_types::{IRect, Window, WindowId, Workspace, WorkspaceId};
+use fs_types::{Content, IRect, Window, WindowId, Workspace, WorkspaceId};
 
 use super::lua::PARK_WORKSPACE;
 use crate::services::compositor::{Gaps, Snapshot};
@@ -157,6 +157,8 @@ pub fn snapshot(monitors: &str, workspaces: &str, clients: &str, active: &str, u
             // A window's urgency clears once it is activated or
             // its workspace takes focus.
             is_urgent: urgent.contains(&id) && !focused && focused_ws.is_none_or(|n| workspace != Some(n)),
+            fullscreen: is_fullscreen(&c),
+            content: Content::of(&string(c.get("contentType")), &string(c.get("class")), &string(c.get("initialClass"))),
             rect,
             workspace_id,
             // Special workspaces carry a negative id.
@@ -302,6 +304,17 @@ mod tests {
             r#"{"id":"1","idx":1,"name":"1","output":"Virtual-1","isActive":false,"isFocused":false,"isUrgent":true,"columns":false}"#
         );
         assert!(serde_json::to_string(&s.windows[1]).unwrap().ends_with(r#""isUrgent":false,"rect":null}"#));
+    }
+
+    #[test]
+    fn fullscreen_and_content_type_map() {
+        let clients = r#"[{"address":"0x1","workspace":{"id":1,"name":"1"},"class":"steam_app_1091500","fullscreen":2,"contentType":"none"},
+            {"address":"0x2","workspace":{"id":1,"name":"1"},"class":"mpv","fullscreen":1,"contentType":"video"},
+            {"address":"0x3","workspace":{"id":1,"name":"1"},"class":"wine","fullscreen":0,"contentType":"game"},
+            {"address":"0x4","workspace":{"id":1,"name":"1"},"class":"foot"}]"#;
+        let s = snapshot(MONITORS, WORKSPACES, clients, "{}", &HashSet::new()).snapshot;
+        let facts: Vec<(bool, Content)> = s.windows.iter().map(|w| (w.fullscreen, w.content)).collect();
+        assert_eq!(facts, [(true, Content::Game), (false, Content::Video), (false, Content::Game), (false, Content::None)], "maximized is not fullscreen");
     }
 
     const FS_MONITORS: &str = r#"[{"id":0,"name":"eDP-1","focused":true,"x":0,"y":0,"width":2880,"height":1800,"scale":1.5,"transform":0,"activeWorkspace":{"id":1,"name":"1"},"specialWorkspace":{"id":0,"name":""}},

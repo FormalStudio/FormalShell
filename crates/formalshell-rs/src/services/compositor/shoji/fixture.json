@@ -20,7 +20,7 @@
      "workspaceId": "", "overlay": "formalshell-console", "shown": false, "focused": false, "floating": true, "fullscreen": false, "urgent": false,
      "column": -1, "row": -1, "rect": null},
     {"id": "tl-game", "title": "game", "appId": "game", "initialAppId": "game", "initialTitle": "game", "pid": 45,
-     "workspaceId": "ws-3", "overlay": null, "shown": true, "focused": false, "floating": false, "fullscreen": true, "urgent": false,
+     "workspaceId": "ws-3", "overlay": null, "shown": true, "focused": false, "floating": false, "fullscreen": true, "content": "game", "urgent": false,
      "column": 0, "row": 0, "rect": {"x": 1920, "y": 0, "width": 1280, "height": 720}}
   ],
   "focusedWindowId": "tl-b",

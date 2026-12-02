@@ -108,7 +108,52 @@ pub struct Window {
     pub is_focused: bool,
     pub is_floating: bool,
     pub is_urgent: bool,
+    /// Fullscreen in the compositor's own sense; maximized is not.
+    #[serde(skip)]
+    pub fullscreen: bool,
+    #[serde(skip)]
+    pub content: Content,
     pub rect: Option<IRect>,
+}
+
+/// What a window shows: the client's content type or a compositor rule's,
+/// else what its app id names ([`Content::of`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Content {
+    #[default]
+    None,
+    Photo,
+    Video,
+    Game,
+}
+
+impl Content {
+    /// The wp-content-type name a compositor reports (`none`, `photo`,
+    /// `video`, `game`); anything else is none.
+    pub fn parse(name: &str) -> Content {
+        match name {
+            "photo" => Content::Photo,
+            "video" => Content::Video,
+            "game" => Content::Game,
+            _ => Content::None,
+        }
+    }
+
+    /// The compositor's word for a window where it has one, else what its
+    /// app id or first class names: Steam's `steam_app_<id>` and Proton's
+    /// `steam_proton` are games, as is anything gamescope runs.
+    pub fn of(reported: &str, app_id: &str, initial_class: &str) -> Content {
+        match Content::parse(reported) {
+            Content::None if is_game_class(app_id) || is_game_class(initial_class) => Content::Game,
+            content => content,
+        }
+    }
+}
+
+fn is_game_class(class: &str) -> bool {
+    let steam_app = class.strip_prefix("steam_app_").is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()));
+    steam_app || class == "steam_proton" || class == "gamescope"
 }
 
 /// The xdg-toplevel-tag atoll puts on every window of a Mac app.
@@ -134,4 +179,32 @@ pub struct Bind {
     pub title: String,
     pub submap: String,
     pub catchall: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_compositor_word_wins_over_the_app_id() {
+        assert_eq!(Content::of("video", "steam_app_1091500", ""), Content::Video);
+        assert_eq!(Content::of("game", "foot", ""), Content::Game);
+        assert_eq!(Content::of("photo", "", ""), Content::Photo);
+    }
+
+    #[test]
+    fn steam_proton_and_gamescope_are_games() {
+        assert_eq!(Content::of("none", "steam_app_1091500", ""), Content::Game);
+        assert_eq!(Content::of("", "steam_proton", ""), Content::Game);
+        assert_eq!(Content::of("", "gamescope", ""), Content::Game);
+        assert_eq!(Content::of("", "", "steam_app_42"), Content::Game, "the first class, for a game that renamed its window");
+    }
+
+    #[test]
+    fn other_classes_are_not() {
+        for class in ["steam", "steam_app_", "steam_app_default", "steam_app_12a", "Steam_App_1", "foot", "mpv", ""] {
+            assert_eq!(Content::of("none", class, ""), Content::None, "{class}");
+        }
+        assert_eq!(Content::of("bogus", "firefox", ""), Content::None);
+    }
 }

@@ -4,7 +4,7 @@
 
 use fs_system::display::outputs::{self, Color, Output};
 use fs_system::keyboard::{self, Layout};
-use fs_types::{Bind, IRect, Window, WindowId, Workspace, WorkspaceId};
+use fs_types::{Bind, Content, IRect, Window, WindowId, Workspace, WorkspaceId};
 use fs_wm_proto::{self as proto, OutputSet, method};
 use serde::Serialize;
 use serde_json::Value;
@@ -122,6 +122,8 @@ pub fn snapshot(state: &proto::State) -> Snapshot {
             is_focused: w.focused,
             is_floating: w.floating,
             is_urgent: w.urgent,
+            fullscreen: w.fullscreen,
+            content: Content::of(&w.content, &w.app_id, &w.initial_app_id),
             rect,
             id,
         });
@@ -313,6 +315,19 @@ mod tests {
         assert_eq!(s.windows[0].initial_class, "foot");
         assert_eq!(s.fullscreen_outputs, ["HDMI-A-1"], "the game is on the other output's active workspace");
         assert!(s.floating_outputs.is_empty());
+    }
+
+    #[test]
+    fn fullscreen_and_content_come_off_the_wire() {
+        let mut state = fixture();
+        state.windows[0].app_id = "steam_app_1091500".into();
+        state.windows[1].content = "video".into();
+        let s = snapshot(&state);
+        assert!(s.windows[3].fullscreen && !s.windows[1].fullscreen);
+        assert_eq!(s.windows[3].content, Content::Game, "the engine's word");
+        assert_eq!(s.windows[1].content, Content::Video);
+        assert_eq!(s.windows[0].content, Content::Game, "no word: the app id");
+        assert_eq!(s.windows[2].content, Content::None);
     }
 
     #[test]
