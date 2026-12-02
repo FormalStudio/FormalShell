@@ -1,25 +1,24 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034,SC2154  # dev/smoke.sh reads leg_* and supplies shot_dir, the *_bin paths and fail()
 # --ocr drives the `capture` target's four verbs, and says on its own
-# SMOKE_OCR_LIMIT line where the environment stops it.
+# SMOKE_OCR_LIMIT line where the environment stops it. --capture-text drives
+# the text mode `capture text` opens with a real pointer.
 #
 # A real foot window carrying known text on a known #3fae2a background is
 # the on-screen fixture: foot renders through the same fontconfig monospace
 # alias the whole shell depends on, so there is no imagemagick font lookup
 # to gamble on, and its background is the solid fill a colour pick needs.
 #
-# `capture text` must start a real `slurp -d` and report capturing:true in
-# mode "text"; `capture color` must start slurp's single-point mode instead
-# (`slurp -p`, asserted through pgrep, since the two verbs differ only in
-# the flags they hand slurp); both must cancel clean with no slurp left
+# `capture text` must open the capture overlay in its text mode, with no
+# slurp, and report capturing:true in mode "text"; `capture color` must
+# start slurp's single-point mode (`slurp -p`, asserted through pgrep);
+# both must cancel clean through `capture cancel` with no slurp left
 # behind; and the clipboard must still hold the sentinel this leg put there,
 # proving a cancelled capture copied nothing rather than merely reporting
 # that it didn't.
 #
-# Those two stop at "the overlay is on screen" because both block on a real
-# slurp drag: CaptureIpc exposes no geometry stand-in for that answer (unlike
-# picker choose or screenshot key), and there is no synthetic pointer here. textAt/colorAt run the identical pipeline from a
-# geometry, so those two prove grim to tesseract to wl-copy end to end.
+# textAt and colorAt run the same pipelines from a geometry on the live
+# screen, so those two prove grim to tesseract to wl-copy end to end.
 leg_ocr_flag="--ocr"
 leg_ocr_order=215
 leg_ocr_compositors="hyprland shoji"
@@ -29,6 +28,7 @@ leg_ocr_needs="foot wl-copy wl-paste jq"
 ocr_fixture_png="$shot_dir/ocr-fixture-screen.png"
 ocr_text_status_path="$shot_dir/ocr-text-status.json"
 ocr_text_slurp_path="$shot_dir/ocr-text-slurp.txt"
+ocr_text_overlay_status_path="$shot_dir/ocr-text-overlay.json"
 ocr_text_overlay_png="$shot_dir/ocr-text-overlay.png"
 ocr_text_cancel_path="$shot_dir/ocr-text-cancel.json"
 ocr_textat_status_path="$shot_dir/ocr-textat-status.json"
@@ -73,8 +73,8 @@ printf '%s' 'ocr smoke sentinel' | "$wl_copy_bin"
 "$grim_bin" "$ocr_fixture_png" > /dev/null 2>&1
 
 $ipc call capture text > /dev/null 2>&1
-sleep 2
-pgrep -f -- 'slurp -d' > "$ocr_text_slurp_path" 2>&1 || true
+until_jq 15 "$ocr_text_overlay_status_path" '.overlay.open == true' call screenshot status
+pgrep -x slurp > "$ocr_text_slurp_path" 2>&1 || true
 $ipc call capture status > "$ocr_text_status_path" 2>&1
 "$grim_bin" "$ocr_text_overlay_png" > /dev/null 2>&1
 $ipc call capture cancel > /dev/null 2>&1
@@ -124,10 +124,9 @@ leg_ocr_assert() {
 
   cat "$ocr_text_status_path"; echo
   expect_jq "$ocr_text_status_path" '.capturing == true and .mode == "text"' "capture text did not enter the text pipeline"
-  # The region-mode argv, not just "some slurp": the two verbs differ only in
-  # the flags they hand slurp, so the process itself is the evidence.
-  if [ ! -s "$ocr_text_slurp_path" ]; then
-    fail "no 'slurp -d' process while capture text was pending: the region overlay never launched"
+  expect_jq "$ocr_text_overlay_status_path" '.overlay.open == true and .overlay.scope == "text"' "capture text did not open the overlay in its text mode" .overlay
+  if [ -s "$ocr_text_slurp_path" ]; then
+    fail "capture text started slurp (pids: $(cat "$ocr_text_slurp_path")): its region comes off the overlay now"
   fi
   expect_jq "$ocr_text_cancel_path" '.capturing == false and .lastCancelled == true and .lastError == ""' "capture text did not cancel clean"
 
@@ -175,5 +174,5 @@ leg_ocr_assert() {
   echo "SMOKE_OCR_TEXT_OVERLAY $ocr_text_overlay_png"
   echo "SMOKE_OCR_COLOR_OVERLAY $ocr_color_overlay_png"
   echo "SMOKE_OCR_FIXTURE $ocr_fixture_png (foot window: known text on a known #3fae2a background)"
-  echo "SMOKE_OCR_LIMIT what stays host-trial is the SELECTION, not the pipeline: bare 'capture text'/'capture color' block on a real slurp drag this rig cannot answer (no synthetic pointer), so those two legs assert only that the right overlay launched and cancelled clean"
+  echo "SMOKE_OCR_LIMIT bare 'capture color' blocks on a real slurp click, so it asserts only that slurp launched and cancelled clean; the text overlay's drag is --capture-text's"
 }

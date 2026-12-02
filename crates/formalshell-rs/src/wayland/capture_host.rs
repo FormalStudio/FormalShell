@@ -103,7 +103,11 @@ pub struct Grab {
     pub last_error: String,
     pub last_cancelled: bool,
     pub slurp: Option<u64>,
+    /// grim photographing a `textAt` geometry.
+    pub grim: Option<u64>,
+    /// The recognition in flight, then the copy of what it read.
     pub ocr: Option<u64>,
+    pub copy: Option<u64>,
     pub pick: Option<u64>,
     pub watch: u64,
 }
@@ -339,6 +343,9 @@ pub fn select(app: &mut App, entry: Entry) {
     }
     if app.capture.shot.window.is_some() {
         return;
+    }
+    if p.scope == Scope::Text {
+        return read_selection(app, r);
     }
     if p.prefs.annotate && p.held.is_none() {
         if let Some(id) = frame_target(app, &entry) {
@@ -817,6 +824,7 @@ pub fn key(app: &mut App, name: &str) -> Result<(), String> {
         "shift-tab" => p.move_cursor(&c, -1),
         "left" | "right" | "up" | "down" => p.move_spatial(&c, name),
         "1" | "2" | "3" => return tool(app, Scope::ALL[name.parse::<usize>().unwrap_or(2) - 1].as_str()),
+        "t" => return tool(app, Scope::Text.as_str()),
         "e" => return tool(app, "annotate"),
         "r" => return tool(app, "record"),
         _ => return Err(format!("unknown key {name}")),
@@ -838,9 +846,12 @@ pub fn tool(app: &mut App, name: &str) -> Result<(), String> {
     let c = cands(app);
     let p = &mut app.capture.picker;
     match name {
-        "screen" | "selection" | "window" => {
+        "screen" | "selection" | "window" | "text" => {
             let scope = Scope::parse(name)?;
             p.set_scope(&c, scope);
+            if scope == Scope::Text {
+                p.record = false;
+            }
         }
         "annotate" => {
             p.prefs.annotate = !p.prefs.annotate;
@@ -864,6 +875,9 @@ pub fn tool(app: &mut App, name: &str) -> Result<(), String> {
         "record" => {
             p.record = !p.record;
             p.menu = Menu::None;
+            if p.scope == Scope::Text {
+                p.set_scope(&c, Scope::Selection);
+            }
         }
         "done" => return take(app),
         "close" => return overlay_close(app, "cancelled from the toolbar"),
@@ -1007,7 +1021,6 @@ fn open_exit(app: &mut App, e: Exit) {
 
 // capture (text and colour)
 
-
 fn grab_watchdog(app: &mut App) {
     let secs = settings::CAPTURE_TIMEOUT_SECONDS.get(&app.store.config);
     app.capture.grab.watch += 1;
@@ -1019,24 +1032,18 @@ fn grab_watchdog(app: &mut App) {
     });
 }
 
+/// `capture text` and `capture color`, or their `At` forms with a geometry.
+/// Text with no geometry is the overlay in its text mode.
 pub fn grab_start(app: &mut App, mode: GrabMode, geometry: &str) -> Result<(), String> {
-    if app.capture.grab.busy {
-        return Err("capture already in flight".into());
+    if mode == GrabMode::Text && geometry.is_empty() {
+        return open(app, Scope::Text, false).map(|_| ());
     }
-    let g = &mut app.capture.grab;
-    g.busy = true;
-    g.mode = Some(mode);
-    g.last_cancelled = false;
-    g.last_error.clear();
+    grab_begin(app, mode)?;
     if !geometry.is_empty() {
-        if mode == GrabMode::Color { run_pick(app, geometry) } else { run_ocr(app, geometry) }
+        if mode == GrabMode::Color { run_pick(app, geometry) } else { run_ocr_grab(app, geometry) }
         return Ok(());
     }
-    let script = if mode == GrabMode::Color {
-        r#"exec slurp -p -w "$FS_SLURP_WEIGHT" -b "$FS_SLURP_BG" -c "$FS_SLURP_BORDER""#
-    } else {
-        SLURP_REGION
-    };
+    let script = r#"exec slurp -p -w "$FS_SLURP_WEIGHT" -b "$FS_SLURP_BG" -c "$FS_SLURP_BORDER""#;
     let g_ = app.capture.generation();
     app.capture.grab.slurp = Some(g_);
     spawn(app, slurp_run(app, Job::GrabSlurp, g_, ColorRole::Primary, script));
@@ -1044,52 +1051,118 @@ pub fn grab_start(app: &mut App, mode: GrabMode, geometry: &str) -> Result<(), S
     Ok(())
 }
 
-fn run_ocr(app: &mut App, geometry: &str) {
-    ocr_run(app, Some(geometry), None);
+fn grab_begin(app: &mut App, mode: GrabMode) -> Result<(), String> {
+    let g = &mut app.capture.grab;
+    if g.busy {
+        return Err("capture already in flight".into());
+    }
+    g.busy = true;
+    g.mode = Some(mode);
+    g.last_cancelled = false;
+    g.last_error.clear();
+    Ok(())
 }
 
-/// Copy text from the editor: tesseract over its exported picture, the
-/// same run as a selection's minus the grim.
+/// The live screen under `geometry` photographed, then read.
+fn run_ocr_grab(app: &mut App, geometry: &str) {
+    let path = format!("{}/formalshell/ocr.png", runtime_dir());
+    let g_ = app.capture.generation();
+    app.capture.grab.grim = Some(g_);
+    let script = r#"mkdir -p "$(dirname "$FS_OCR_PNG")" && exec grim -g "$FS_OCR_GEOM" "$FS_OCR_PNG""#;
+    spawn(app, Run::sh(Job::OcrGrab, g_, script).env("FS_OCR_GEOM", geometry).env("FS_OCR_PNG", path.clone()).tag(path));
+}
+
+/// A recognition for the grab in flight, landing in [`grab_read`].
+fn read_start(app: &mut App, source: svc::Source) {
+    let g = app.capture.generation();
+    app.capture.grab.ocr = Some(g);
+    let lang = settings::OCR_LANGUAGE.get(&app.store.config).to_owned();
+    app.runtime.service(move |ctx| svc::read(ctx, g, source, lang));
+}
+
+/// The overlay's text mode took `r`: its pixels cut from the freeze and
+/// read, nothing saved.
+fn read_selection(app: &mut App, r: Rect) {
+    let c = cands(app);
+    let crop = crop_of(app, r, &c);
+    picker_done(app);
+    let s = &mut app.capture.shot;
+    s.watch += 1;
+    s.busy = false;
+    s.pending_path.clear();
+    if let Err(why) = grab_begin(app, GrabMode::Text) {
+        return notify(app, "CAPTURE FAILED", &why);
+    }
+    match crop {
+        Some(crop) => read_start(app, svc::Source::Crop(crop)),
+        None => grab_fail(app, "no freeze to read the selection from".into()),
+    }
+}
+
+/// Copy text from the editor: its exported picture read, the same run as
+/// a selection's.
 pub fn run_ocr_file(app: &mut App, png: &str) {
-    if app.capture.grab.busy {
+    if grab_begin(app, GrabMode::Text).is_err() {
         crate::wayland::capture_edit::ocr_done(app);
         return;
     }
-    let g = &mut app.capture.grab;
-    g.busy = true;
-    g.mode = Some(GrabMode::Text);
-    g.last_cancelled = false;
-    g.last_error.clear();
-    ocr_run(app, None, Some(png));
+    read_start(app, svc::Source::File { path: png.to_owned(), remove: true });
 }
 
-fn ocr_run(app: &mut App, geometry: Option<&str>, png: Option<&str>) {
-    let dir = format!("{}/formalshell", runtime_dir());
-    let base = format!("{dir}/ocr");
-    let lang = settings::OCR_LANGUAGE.get(&app.store.config).to_owned();
-    let grim = if geometry.is_some() { "grim -g \"$FS_OCR_GEOM\" \"$FS_OCR_PNG\" || exit 2\n" } else { "" };
-    let script = format!(
-        "{}{grim}{}",
-        "mkdir -p \"$FS_TMP_DIR\" || exit 2\n",
-        concat!(
-        "tesseract \"$FS_OCR_PNG\" \"$FS_OCR_BASE\" --oem 1 --psm 6 -l \"$FS_OCR_LANG\" --dpi 300 -c preserve_interword_spaces=1 || exit 2\n",
-        "tr -d \"\\f\" < \"$FS_OCR_BASE.txt\" > \"$FS_OCR_TXT\" || exit 2\n",
-        "rm -f \"$FS_OCR_PNG\" \"$FS_OCR_BASE.txt\"\n",
-        "[ -n \"$(tr -d \"[:space:]\" < \"$FS_OCR_TXT\")\" ] || exit 3\n",
-        "wl-copy --type text/plain < \"$FS_OCR_TXT\" || exit 2\n",
-        "cat \"$FS_OCR_TXT\"\n",
-        )
-    );
-    let g_ = app.capture.generation();
-    app.capture.grab.ocr = Some(g_);
-    let run = Run::sh(Job::Ocr, g_, &script)
-        .env("FS_TMP_DIR", dir)
-        .env("FS_OCR_GEOM", geometry.unwrap_or_default())
-        .env("FS_OCR_PNG", png.map_or_else(|| format!("{base}.png"), str::to_owned))
-        .env("FS_OCR_BASE", base.clone())
-        .env("FS_OCR_TXT", format!("{base}.out"))
-        .env("FS_OCR_LANG", lang);
+/// The thumbnail's Copy text: its file read.
+pub fn thumb_text(app: &mut App, path: &str) -> Result<(), String> {
+    grab_begin(app, GrabMode::Text)?;
+    read_start(app, svc::Source::File { path: path.to_owned(), remove: false });
+    Ok(())
+}
+
+/// `text` onto the clipboard, the toast naming its first line once
+/// wl-copy is done. `grab` ends the grab in flight with it.
+pub fn copy_text(app: &mut App, text: String, grab: bool) {
+    let g = app.capture.generation();
+    if grab {
+        app.capture.grab.copy = Some(g);
+    }
+    let run = Run::sh(Job::TextCopy, g, r#"printf '%s' "$FS_TEXT" | wl-copy --type text/plain"#).env("FS_TEXT", text.clone()).tag(text);
     spawn(app, run);
+}
+
+/// The toast's body: the first line and how many there are.
+fn text_summary(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let first: String = lines.first().map_or("", |l| l).chars().take(80).collect();
+    match lines.len() {
+        0 | 1 => first,
+        n => format!("{first} ({n} lines)"),
+    }
+}
+
+/// A recognition the grab waited on landed.
+fn grab_read(app: &mut App, generation: u64, result: Result<fs_system::capture::ocr::Page, String>) {
+    if app.capture.grab.ocr != Some(generation) {
+        return;
+    }
+    app.capture.grab.ocr = None;
+    match result {
+        Err(why) => {
+            crate::wayland::capture_edit::ocr_done(app);
+            grab_fail(app, why);
+        }
+        Ok(page) if page.is_empty() => {
+            crate::wayland::capture_edit::ocr_done(app);
+            let g = &mut app.capture.grab;
+            g.busy = false;
+            g.mode = None;
+            g.last_text.clear();
+            g.last_error.clear();
+            notify(app, "NO TEXT FOUND", "the selection held no readable text");
+        }
+        Ok(page) => {
+            let text = page.text();
+            app.capture.grab.last_text = text.clone();
+            copy_text(app, text, true);
+        }
+    }
 }
 
 fn run_pick(app: &mut App, geometry: &str) {
@@ -1110,16 +1183,33 @@ fn run_pick(app: &mut App, geometry: &str) {
     spawn(app, run);
 }
 
+/// Whether the overlay is up in its text mode, which `capture` reports
+/// and cancels as its own.
+fn text_overlay(app: &App) -> bool {
+    let p = &app.capture.picker;
+    (p.open || p.pending_freezes > 0) && p.scope == Scope::Text
+}
+
 pub fn grab_cancel(app: &mut App, reason: &str) -> Result<(), String> {
     if !app.capture.grab.busy {
-        return Err("no capture in flight".into());
+        if !text_overlay(app) {
+            return Err("no capture in flight".into());
+        }
+        overlay_close(app, reason)?;
+        let g = &mut app.capture.grab;
+        g.last_error.clear();
+        g.last_cancelled = true;
+        return Ok(());
     }
     app.capture.grab.watch += 1;
     let g = &mut app.capture.grab;
-    let (a, b, c) = (g.slurp.take(), g.ocr.take(), g.pick.take());
+    let (a, b, c) = (g.slurp.take(), g.grim.take(), g.pick.take());
+    g.ocr = None;
+    g.copy = None;
     for g_ in [a, b, c] {
         app.capture.stop(g_);
     }
+    crate::wayland::capture_edit::ocr_done(app);
     let g = &mut app.capture.grab;
     g.busy = false;
     g.mode = None;
@@ -1140,9 +1230,10 @@ fn grab_fail(app: &mut App, why: String) {
 
 pub fn grab_status(app: &App) -> Value {
     let g = &app.capture.grab;
+    let overlay = text_overlay(app);
     json!({
-        "capturing": g.busy,
-        "mode": g.mode.map_or("", GrabMode::as_str),
+        "capturing": g.busy || overlay,
+        "mode": g.mode.map_or(if overlay { "text" } else { "" }, GrabMode::as_str),
         "lastHex": g.last_hex,
         "lastText": g.last_text,
         "lastError": g.last_error,
@@ -1160,7 +1251,7 @@ fn grab_exit(app: &mut App, e: Exit) {
             app.capture.grab.watch += 1;
             let geometry = model::parse_geometry(&e.stdout);
             if e.started && e.code == 0 && !geometry.is_empty() {
-                if app.capture.grab.mode == Some(GrabMode::Color) { run_pick(app, &geometry) } else { run_ocr(app, &geometry) }
+                run_pick(app, &geometry);
                 return;
             }
             if e.started && e.code == 1 {
@@ -1173,33 +1264,33 @@ fn grab_exit(app: &mut App, e: Exit) {
             let fallback = if e.code == 0 { "slurp reported no geometry".into() } else { format!("slurp exited {}", e.code) };
             grab_fail(app, or_code(&e.stderr, fallback));
         }
-        Job::Ocr => {
-            if app.capture.grab.ocr != Some(e.generation) {
+        Job::OcrGrab => {
+            if app.capture.grab.grim != Some(e.generation) {
                 return;
             }
-            app.capture.grab.ocr = None;
-            crate::wayland::capture_edit::ocr_done(app);
-            let code = if e.started { e.code } else { -1 };
-            match model::ocr_outcome(code) {
-                model::OcrOutcome::Ok => {
-                    let g = &mut app.capture.grab;
-                    g.busy = false;
-                    g.mode = None;
-                    g.last_text = e.stdout.trim().to_owned();
-                    g.last_error.clear();
-                    let text = g.last_text.clone();
-                    notify(app, "TEXT COPIED", &text);
-                }
-                model::OcrOutcome::Empty => {
-                    let g = &mut app.capture.grab;
-                    g.busy = false;
-                    g.mode = None;
-                    g.last_text.clear();
-                    g.last_error.clear();
-                    notify(app, "NO TEXT FOUND", "the selected region held no readable text");
-                }
-                model::OcrOutcome::Failed => grab_fail(app, or_code(&e.stderr, format!("ocr exited {}", e.code))),
+            app.capture.grab.grim = None;
+            if !e.started || e.code != 0 {
+                return grab_fail(app, or_code(&e.stderr, format!("grim exited {}", e.code)));
             }
+            read_start(app, svc::Source::File { path: e.tag, remove: true });
+        }
+        Job::TextCopy => {
+            let grab = app.capture.grab.copy == Some(e.generation);
+            if grab {
+                app.capture.grab.copy = None;
+                crate::wayland::capture_edit::ocr_done(app);
+            }
+            if !e.started || e.code != 0 {
+                let why = or_code(&e.stderr, format!("wl-copy exited {}", e.code));
+                return if grab { grab_fail(app, why) } else { notify(app, "COPY FAILED", &why) };
+            }
+            if grab {
+                let g = &mut app.capture.grab;
+                g.busy = false;
+                g.mode = None;
+                g.last_error.clear();
+            }
+            notify(app, "TEXT COPIED", &text_summary(&e.tag));
         }
         Job::Pick => {
             if app.capture.grab.pick != Some(e.generation) {
@@ -1260,6 +1351,7 @@ pub fn events(app: &mut App) {
             Event::Picture { generation, frame } if app.pin_wants(generation) => app.pin_landed(generation, frame),
             Event::Picture { generation, frame } => crate::wayland::capture_edit::picture(app, generation, frame),
             Event::Thumb { generation, picture } => app.thumb_landed(generation, picture),
+            Event::Read { generation, result } => grab_read(app, generation, result),
             Event::Frame { generation, output, frame } => {
                 if generation == app.capture.picker.generation && app.capture.picker.pending_freezes > 0 {
                     let why = if frame.is_none() { "the frame could not be decoded" } else { "" };
@@ -1274,7 +1366,7 @@ pub fn events(app: &mut App) {
                 match e.job {
                     Job::ShotGrab => shot_exit(app, e),
                     Job::Freeze => freeze_exit(app, e),
-                    Job::GrabSlurp | Job::Ocr | Job::Pick | Job::Copy => grab_exit(app, e),
+                    Job::GrabSlurp | Job::OcrGrab | Job::TextCopy | Job::Pick | Job::Copy => grab_exit(app, e),
                     Job::Open => open_exit(app, e),
                     Job::Quiet => {}
                     _ => record::exit(app, e),

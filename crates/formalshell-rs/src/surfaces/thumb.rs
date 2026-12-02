@@ -30,7 +30,7 @@ pub const FIT: (f64, f64) = (240.0, 160.0);
 /// read): 16:9 in the box.
 pub const BLANK: (i32, i32) = (240, 135);
 /// The most rows a menu holds.
-const ROWS: f64 = 6.0;
+const ROWS: f64 = 7.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -55,9 +55,10 @@ pub struct Row {
     pub label: &'static str,
 }
 
-const SHOT: [Row; 6] = [
+const SHOT: [Row; 7] = [
     Row { id: "edit", glyph: "square-pen", label: "Edit" },
     Row { id: "copy", glyph: "copy", label: "Copy" },
+    Row { id: "copyText", glyph: "scan-text", label: "Copy text" },
     Row { id: "pin", glyph: "pin", label: "Pin" },
     Row { id: "folder", glyph: "folder-open", label: "Show in folder" },
     Row { id: "delete", glyph: "trash-2", label: "Delete" },
@@ -203,7 +204,7 @@ mod tests {
 
     #[test]
     fn each_kind_has_its_own_rows_and_both_close() {
-        assert_eq!(rows(Kind::Shot).iter().map(|r| r.id).collect::<Vec<_>>(), ["edit", "copy", "pin", "folder", "delete", "close"]);
+        assert_eq!(rows(Kind::Shot).iter().map(|r| r.id).collect::<Vec<_>>(), ["edit", "copy", "copyText", "pin", "folder", "delete", "close"]);
         assert_eq!(rows(Kind::Recording).iter().map(|r| r.id).collect::<Vec<_>>(), ["play", "gif", "folder", "delete", "close"]);
     }
 }

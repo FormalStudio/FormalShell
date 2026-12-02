@@ -19,7 +19,10 @@ pub enum Job {
     ShotGrab,
     Freeze,
     GrabSlurp,
-    Ocr,
+    /// grim photographing a geometry for a recognition.
+    OcrGrab,
+    /// Recognised text onto the clipboard.
+    TextCopy,
     Pick,
     Copy,
     RecSlurp,
@@ -71,6 +74,8 @@ pub enum Event {
     /// A capture's thumbnail picture, fitted off the UI thread: the picture
     /// and its logical size, none when the file could not be read.
     Thumb { generation: u64, picture: Option<(crate::scene::Bitmap, (i32, i32))> },
+    /// A recognition's words in the picture's pixels, or why there are none.
+    Read { generation: u64, result: Result<fs_system::capture::ocr::Page, String> },
 }
 
 /// What one of the family's notification actions does once picked.
@@ -298,6 +303,115 @@ pub fn thumb(ctx: &Ctx, generation: u64, path: String, scale: f64, fit: (f64, f6
     ctx.spawn(async move {
         let picture = job.await.flatten();
         publisher.publish(Diff::Capture(Event::Thumb { generation, picture }));
+    });
+}
+
+/// What a recognition reads, every box in the picture's own pixels.
+pub enum Source {
+    /// A box of a picture already in memory (an editor's base).
+    Bitmap { bitmap: crate::scene::Bitmap, crop: (i32, i32, i32, i32) },
+    /// A box of a PNG on disk (an output's freeze).
+    Crop(Crop),
+    /// A whole file, removed once read with `remove`.
+    File { path: String, remove: bool },
+}
+
+/// Pictures up to this many pixels are read at twice their size: screen
+/// text is small for tesseract, which wants an x-height past 20 pixels.
+/// The upscale is Lanczos: Catmull-Rom's edges lost a whole dark window's
+/// lines to tesseract's page segmentation on a light desktop.
+const UPSCALE_UNDER: u64 = 2_500_000;
+
+/// The source as grey PNG bytes ready for tesseract, as it is and
+/// inverted, with the upscale and the crop's origin that map its boxes
+/// back. A screen mixes light and dark grounds, and tesseract segments a
+/// dark window on a light page as one picture with no lines in it, so
+/// each polarity gets a read of its own.
+fn prepare(source: Source) -> Result<([Vec<u8>; 2], f64, f64, f64), String> {
+    let (grey, dx, dy) = match source {
+        Source::Bitmap { bitmap, crop } => {
+            let pm = &bitmap.pixmap;
+            let (w, h) = (i32::from(pm.width()), i32::from(pm.height()));
+            let (x0, y0, x1, y1) = (crop.0.clamp(0, w), crop.1.clamp(0, h), crop.2.clamp(0, w), crop.3.clamp(0, h));
+            if x1 <= x0 || y1 <= y0 {
+                return Err("the selection is empty".into());
+            }
+            let data = pm.data_as_u8_slice();
+            let grey = image::GrayImage::from_fn((x1 - x0) as u32, (y1 - y0) as u32, |x, y| {
+                let i = (((y as i32 + y0) * w + x as i32 + x0) * 4) as usize;
+                image::Luma([luma(data[i], data[i + 1], data[i + 2])])
+            });
+            (grey, f64::from(x0), f64::from(y0))
+        }
+        Source::Crop(Crop { src, x0, y0, x1, y1, .. }) => {
+            if x1 <= x0 || y1 <= y0 {
+                return Err("the selection is empty".into());
+            }
+            let img = image::open(&src).map_err(|e| format!("{src}: {e}"))?;
+            (img.crop_imm(x0, y0, x1 - x0, y1 - y0).to_luma8(), 0.0, 0.0)
+        }
+        Source::File { path, remove } => {
+            let img = image::open(&path).map_err(|e| format!("{path}: {e}"));
+            if remove {
+                let _ = std::fs::remove_file(&path);
+            }
+            (img?.to_luma8(), 0.0, 0.0)
+        }
+    };
+    let mut grey = grey;
+    let n = u64::from(grey.width()) * u64::from(grey.height());
+    if n == 0 {
+        return Err("the selection is empty".into());
+    }
+    let k = if n <= UPSCALE_UNDER { 2u32 } else { 1 };
+    if k > 1 {
+        grey = image::imageops::resize(&grey, grey.width() * k, grey.height() * k, image::imageops::FilterType::Lanczos3);
+    }
+    let encode = |g: &image::GrayImage| {
+        let mut png = Vec::new();
+        g.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map(|()| png).map_err(|e| e.to_string())
+    };
+    let plain = encode(&grey)?;
+    image::imageops::invert(&mut grey);
+    Ok(([plain, encode(&grey)?], f64::from(k), dx, dy))
+}
+
+fn luma(r: u8, g: u8, b: u8) -> u8 {
+    ((u32::from(r) * 2126 + u32::from(g) * 7152 + u32::from(b) * 722) / 10000) as u8
+}
+
+/// Recognises `source` in `lang`: the picture prepared on the pool, then
+/// tesseract fed each polarity on stdin, the second read filling in the
+/// lines the first missed, landing as [`Event::Read`].
+pub fn read(ctx: &Ctx, generation: u64, source: Source, lang: String) {
+    use fs_system::capture::ocr;
+    let job = ctx.pool().run(move || prepare(source));
+    let publisher = ctx.publisher().clone();
+    ctx.spawn(async move {
+        let result = async {
+            let ([plain, inverted], k, dx, dy) = job.await.unwrap_or_else(|| Err("the picture did not load".into()))?;
+            let argv = ocr::argv(&lang);
+            let mut page = ocr::Page::default();
+            let mut missing = None;
+            for png in [plain, inverted] {
+                let done = proc::Run::new(&argv, Duration::from_secs(60)).stdin(png).stderr().run().await;
+                missing = ocr::missing_language(&done.stderr).map(|l| format!("needs {l} language data"));
+                if done.code == proc::MISSING {
+                    return Err("tesseract is not installed".into());
+                }
+                if done.code != 0 {
+                    return Err(missing.unwrap_or_else(|| or_code(&done.stderr, format!("tesseract exited {}", done.code))));
+                }
+                page = page.merge(ocr::parse_tsv(&done.stdout, ocr::MIN_CONFIDENCE));
+            }
+            let page = page.place(k, dx, dy);
+            match missing {
+                Some(why) if page.is_empty() => Err(why),
+                _ => Ok(page),
+            }
+        }
+        .await;
+        publisher.publish(Diff::Capture(Event::Read { generation, result }));
     });
 }
 

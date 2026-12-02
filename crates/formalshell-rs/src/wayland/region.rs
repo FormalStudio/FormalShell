@@ -419,6 +419,7 @@ impl App {
             Keysym::_1 => "1",
             Keysym::_2 => "2",
             Keysym::_3 => "3",
+            Keysym::t | Keysym::T => "t",
             Keysym::e | Keysym::E => "e",
             Keysym::r | Keysym::R => "r",
             _ => return true,

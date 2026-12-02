@@ -8,6 +8,7 @@
 //! or a quote can never splice a command.
 
 pub mod annotate;
+pub mod ocr;
 
 use fs_js as js;
 use chrono::{Datelike, NaiveDateTime, Timelike};
@@ -265,34 +266,6 @@ pub fn elapsed_label(ms: f64) -> String {
     let h = (total / 3600.0).floor();
     let (s, m, h) = (s as u64, m as u64, h as u64);
     if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m:02}:{s:02}") }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OcrOutcome {
-    Ok,
-    Empty,
-    Failed,
-}
-
-impl OcrOutcome {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            OcrOutcome::Ok => "ok",
-            OcrOutcome::Empty => "empty",
-            OcrOutcome::Failed => "failed",
-        }
-    }
-}
-
-/// The OCR pipeline's own exit codes, not tesseract's. 3 means the region held
-/// no text (a real outcome, with no clipboard write and no error to report),
-/// while 2 means one of the four commands in the chain actually failed.
-pub fn ocr_outcome(exit_code: i32) -> OcrOutcome {
-    match exit_code {
-        0 => OcrOutcome::Ok,
-        3 => OcrOutcome::Empty,
-        _ => OcrOutcome::Failed,
-    }
 }
 
 // finalize_recording's own trim (omarchy's bin/omarchy-capture-screenrecording,
@@ -873,15 +846,6 @@ mod tests {
         assert_eq!(elapsed_label(3600000.0), "1:00:00");
         assert_eq!(elapsed_label(3661000.0), "1:01:01");
         assert_eq!(elapsed_label(-500.0), "00:00");
-    }
-
-    #[test]
-    fn ocr_outcome_separates_empty_from_failed() {
-        assert_eq!(ocr_outcome(0).as_str(), "ok");
-        assert_eq!(ocr_outcome(3).as_str(), "empty");
-        assert_eq!(ocr_outcome(2).as_str(), "failed");
-        assert_eq!(ocr_outcome(1).as_str(), "failed");
-        assert_eq!(ocr_outcome(127).as_str(), "failed");
     }
 
     #[test]

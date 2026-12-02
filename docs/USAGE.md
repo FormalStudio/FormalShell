@@ -145,7 +145,7 @@ as the bind's action.
 | `PRINT` | `screenshot open ""`, the capture overlay |
 | `SHIFT+PRINT` | `screenshot full` |
 | `SUPER+SHIFT+S` | `screenshot annotate ""`, the overlay with Annotate on |
-| `SUPER+CTRL+PRINT` | `capture text`, OCR straight to the clipboard |
+| `SUPER+CTRL+PRINT` | `capture text`, the capture overlay in its Text mode |
 | `ALT+PRINT` | `record toggle screen none` |
 | `SUPER+CTRL+V` | `menu summon clipboard` |
 
@@ -3888,10 +3888,16 @@ leaves behind:
 | `capture` | nothing on disk: recognized text, or one pixel's color, on the clipboard |
 | `record` | video |
 
-**`capture text`** drags a region, grabs it, runs `tesseract` over the PNG and
-puts the result on the clipboard, with a `TEXT COPIED` notification carrying
-what it read. A region with nothing readable answers `NO TEXT FOUND`, with no
-clipboard write and no `lastError`.
+**`capture text`** opens the capture overlay in its Text mode (the toolbar's
+Text segment, or T in the overlay). A drag or a window click reads the
+pixels cut from the frozen screen with `tesseract`, puts the text on the
+clipboard and raises one `TEXT COPIED` notification naming the first line
+and how many lines there were. Nothing is written to disk and no thumbnail
+appears. A region with nothing readable answers `NO TEXT FOUND`, with no
+clipboard write and no `lastError`. A language whose data is not installed
+fails saying `needs <lang> language data`.
+
+The thumbnail's menu has a Copy text row that reads the saved shot.
 
 **`capture color`** picks one pixel with slurp's point mode, reads it back
 through `grim -t ppm`, and copies `#RRGGBB`. Hyprland has no pick-colour
@@ -3907,11 +3913,11 @@ request of its own, and `grim -t ppm` output needs no image library to read.
 programs.formalshell.settings.capture = { ocrLanguage = "eng"; timeoutSeconds = 90; };
 ```
 
-Escape or a right click inside slurp is a decline, not an error. An
-unanswered selection auto-cancels after `timeoutSeconds`, and
+Escape or a right click in the overlay or inside slurp is a decline, not an
+error. An unanswered selection auto-cancels after `timeoutSeconds`, and
 `capture cancel` does the same on demand.
 
-`textAt` and `colorAt` run the same two pipelines against a rectangle you
+`textAt` and `colorAt` read the live screen inside a rectangle you
 already have. The argument is slurp's own format, `X,Y WxH`, quoted for the
 space. `colorAt` reads the rectangle's top-left pixel, so `"640,360 1x1"` is
 how you ask for one.

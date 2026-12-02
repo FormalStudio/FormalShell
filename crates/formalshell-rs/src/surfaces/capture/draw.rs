@@ -13,7 +13,7 @@ use fs_theme::theme::Theme;
 use vello_cpu::kurbo::Rect;
 
 use super::marks;
-use super::picker::{AUDIO, Cands, EntryKind, Menu, Picker, TIMERS, region};
+use super::picker::{AUDIO, Cands, EntryKind, Menu, Picker, Scope, TIMERS, region};
 use crate::motion::{Animated, Kind as Clock};
 use crate::paint::{Kit, Painter};
 use crate::scene::{NodeId, Paint, Scene};
@@ -246,26 +246,31 @@ fn readout(r: fs_types::Rect, label: &str, elide: bool, theme: &Theme) -> El {
 
 /// The toolbar's row: what a click means, the capture's toggles, the
 /// recorder's, then done (a held selection) and cancel. Every press names
-/// the `screenshot tool` word it is.
+/// the `screenshot tool` word it is. Text reads at once, so the toggles
+/// that shape a picture or a recording stand down in it.
 fn toolbar_el(picker: &Picker, recording: bool, theme: &Theme) -> El {
     let s = &theme.space;
-    let scope = w::icon_segmented(&[("monitor", "Screen"), ("square-dashed", "Selection"), ("app-window", "Window")], picker.scope.index()).on("scope");
-    let annotate = w::icon_toggle("pencil-line", picker.prefs.annotate).on("annotate").tip("Annotate");
+    let scopes = [("monitor", "Screen (1)"), ("square-dashed", "Selection (2)"), ("app-window", "Window (3)"), ("scan-text", "Text (T)")];
+    let scope = w::icon_segmented(&scopes, picker.scope.index()).on("scope");
+    let shoots = picker.scope != Scope::Text;
+    let annotate = w::icon_toggle("pencil-line", picker.prefs.annotate && shoots).enabled(shoots).on("annotate").tip("Annotate (E)");
     let t = picker.prefs.timer;
-    let mut timer = w::menu_button(if t > 0 { "timer" } else { "timer-off" }, if t > 0 { format!("{t}s") } else { String::new() }, picker.menu == Menu::Timer, t > 0)
+    let mut timer = w::menu_button(if t > 0 { "timer" } else { "timer-off" }, if t > 0 { format!("{t}s") } else { String::new() }, picker.menu == Menu::Timer, t > 0 && shoots)
+        .enabled(shoots)
         .on("timer")
         .tip("Timer");
     if picker.menu == Menu::Timer {
         let rows = TIMERS.iter().map(|&n| w::menu_item(s, "", if n == 0 { "Off".to_owned() } else { format!("{n} seconds") }, n == t, Vec::new()).on(format!("timer-{n}")));
         timer = timer.float(w::column(0.0, rows.collect()));
     }
-    let pointer = w::icon_toggle("mouse-pointer-2", picker.prefs.pointer).on("pointer").tip("Show pointer");
+    let pointer = w::icon_toggle("mouse-pointer-2", picker.prefs.pointer && shoots).enabled(shoots).on("pointer").tip("Show pointer");
     let record = w::icon_button(if recording { "circle-stop" } else { "circle-dot" })
         .variant(if picker.record { Variant::Destructive } else { Variant::Ghost })
+        .enabled(shoots || recording)
         .on("record")
-        .tip(if recording { "Stop recording" } else { "Record" });
+        .tip(if recording { "Stop recording" } else { "Record (R)" });
     let glyph = AUDIO.iter().find(|a| a.0 == picker.prefs.audio).map_or("volume-x", |a| a.1);
-    let mut audio = w::menu_button(glyph, "", picker.menu == Menu::Audio, false).on("audio").tip("Audio");
+    let mut audio = w::menu_button(glyph, "", picker.menu == Menu::Audio, false).enabled(shoots).on("audio").tip("Audio");
     if picker.menu == Menu::Audio {
         let rows = AUDIO.iter().map(|(id, glyph, label)| w::menu_item(s, glyph, *label, *id == picker.prefs.audio, Vec::new()).on(format!("audio-{id}")));
         audio = audio.float(w::column(0.0, rows.collect()));

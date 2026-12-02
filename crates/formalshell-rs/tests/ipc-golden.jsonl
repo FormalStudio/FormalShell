@@ -379,6 +379,10 @@
 {"argv":["show","screensaver"],"live":true,"stdout":"","stderr":"The following argument was not expected: screensaver\nRun with --help for more information.\n","exit":109}
 {"argv":["call","screenshot","open",""],"live":true,"stdout":"open \n","stderr":"","exit":0}
 {"argv":["call","screenshot","open"],"live":true,"stdout":"Too few arguments provided (1 required but 0 were provided.)\nFunction definition: function open(mode: string): string\n","stderr":"","exit":0}
+{"argv":["call","screenshot","open","text"],"live":true,"stdout":"open text\n","stderr":"","exit":0}
+{"argv":["call","screenshot","tool","text"],"live":true,"stdout":"tool text\n","stderr":"","exit":0}
+{"argv":["call","screenshot","tool","select-text"],"live":true,"stdout":"tool select-text\n","stderr":"","exit":0}
+{"argv":["call","screenshot","thumbnail","copyText"],"live":true,"stdout":"thumbnail copyText\n","stderr":"","exit":0}
 {"argv":["call","screenshot","annotate","selection"],"live":true,"stdout":"annotate selection\n","stderr":"","exit":0}
 {"argv":["call","screenshot","full"],"live":true,"stdout":"full\n","stderr":"","exit":0}
 {"argv":["call","screenshot","key","return"],"live":true,"stdout":"key return\n","stderr":"","exit":0}
@@ -398,6 +402,7 @@
 {"argv":["show","screenshot"],"live":true,"stdout":"","stderr":"The following argument was not expected: screenshot\nRun with --help for more information.\n","exit":109}
 {"argv":["call","capture","text"],"live":true,"stdout":"ok\n","stderr":"","exit":0}
 {"argv":["call","capture","textAt","0,0 10x10"],"live":true,"stdout":"textAt 0,0 10x10\n","stderr":"","exit":0}
+{"argv":["call","capture","cancel"],"live":true,"stdout":"ok\n","stderr":"","exit":0}
 {"argv":["call","capture","colorAt"],"live":true,"stdout":"Too few arguments provided (1 required but 0 were provided.)\nFunction definition: function colorAt(geometry: string): string\n","stderr":"","exit":0}
 {"argv":["call","capture","status","x"],"live":true,"stdout":"Too many arguments provided (0 required but 1 were provided.)\nFunction definition: function status(): string\n","stderr":"","exit":0}
 {"argv":["show","capture"],"live":true,"stdout":"","stderr":"The following argument was not expected: capture\nRun with --help for more information.\n","exit":109}

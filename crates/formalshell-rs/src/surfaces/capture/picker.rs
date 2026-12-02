@@ -68,23 +68,26 @@ pub struct Screen {
     pub rect: Rect,
 }
 
-/// What a click or a drag means: the toolbar's segmented control.
+/// What a click or a drag means: the toolbar's segmented control. Text
+/// takes what Selection does and reads it rather than photographing it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Scope {
     Screen,
     #[default]
     Selection,
     Window,
+    Text,
 }
 
 impl Scope {
-    pub const ALL: [Scope; 3] = [Scope::Screen, Scope::Selection, Scope::Window];
+    pub const ALL: [Scope; 4] = [Scope::Screen, Scope::Selection, Scope::Window, Scope::Text];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Screen => "screen",
             Self::Selection => "selection",
             Self::Window => "window",
+            Self::Text => "text",
         }
     }
 
@@ -94,7 +97,8 @@ impl Scope {
             "" | "selection" => Ok(Self::Selection),
             "screen" => Ok(Self::Screen),
             "window" => Ok(Self::Window),
-            _ => Err(format!("unknown mode \"{word}\" (screen|selection|window)")),
+            "text" => Ok(Self::Text),
+            _ => Err(format!("unknown mode \"{word}\" (screen|selection|window|text)")),
         }
     }
 
@@ -332,7 +336,7 @@ impl Picker {
     }
 
     pub fn drags(&self) -> bool {
-        self.scope == Scope::Selection
+        matches!(self.scope, Scope::Selection | Scope::Text)
     }
 
     /// What a pointer can land on.
@@ -340,7 +344,7 @@ impl Picker {
         match self.scope {
             Scope::Window => c.with_rect.clone(),
             Scope::Screen => c.outputs.clone(),
-            Scope::Selection => c.outputs.iter().chain(&c.with_rect).cloned().collect(),
+            Scope::Selection | Scope::Text => c.outputs.iter().chain(&c.with_rect).cloned().collect(),
         }
     }
 
@@ -349,7 +353,7 @@ impl Picker {
         match self.scope {
             Scope::Screen => c.outputs.clone(),
             Scope::Window => c.with_rect.clone(),
-            Scope::Selection => c.with_rect.iter().chain(&c.outputs).cloned().collect(),
+            Scope::Selection | Scope::Text => c.with_rect.iter().chain(&c.outputs).cloned().collect(),
         }
     }
 
@@ -633,7 +637,10 @@ mod tests {
         p.set_scope(&c, Scope::Window);
         assert!(p.resolve_at(&c, 100.0, 10.0).is_none());
         assert!(!p.drags());
-        assert_eq!(Scope::parse("bogus"), Err("unknown mode \"bogus\" (screen|selection|window)".to_owned()));
+        p.set_scope(&c, Scope::Text);
+        assert!(p.drags());
+        assert_eq!(p.resolve_at(&c, 100.0, 100.0).unwrap().label, "Left");
+        assert_eq!(Scope::parse("bogus"), Err("unknown mode \"bogus\" (screen|selection|window|text)".to_owned()));
     }
 
     #[test]

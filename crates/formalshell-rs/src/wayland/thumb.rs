@@ -321,6 +321,11 @@ impl App {
                 s.dirty = true;
                 cap::thumb_copy(self, &path, kind);
             }
+            "copyText" if kind == Kind::Shot => {
+                s.menu = false;
+                s.dirty = true;
+                cap::thumb_text(self, &path)?;
+            }
             "folder" => {
                 s.handed = true;
                 cap::thumb_folder(self, &path);
@@ -345,7 +350,7 @@ impl App {
                 s.menu = !s.menu;
                 s.dirty = true;
             }
-            _ => return Err(format!("unknown thumbnail action \"{action}\" (open|copy|pin|delete|dismiss|menu)")),
+            _ => return Err(format!("unknown thumbnail action \"{action}\" (open|copy|copyText|pin|delete|dismiss|menu)")),
         }
         Ok(())
     }

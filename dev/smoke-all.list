@@ -48,6 +48,8 @@
 --capture-thumb --light
 --capture-annotate
 --capture-annotate --light
+--capture-text
+--capture-text --light
 --capture-window
 --capture-pin
 --capture-pin --light

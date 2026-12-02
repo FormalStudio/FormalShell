@@ -468,8 +468,9 @@ committed outputs as JSON, which `dev/remote.sh`, `dev/vm.sh` and
   `screenshot annotate` holding a drag with its handles and the editor,
   resized and moved by drags and taken at its new size by Return; R turning Record on, a
   click recording the output, and R in the overlay opened again stopping
-  it. The overlay, its tooltip, the open menu, the countdown, the held
-  region and Record on are photographed; ride `--light` for the light ones.
+  it. The Text segment and its key are `--capture-text`'s. The overlay,
+  its tooltip, the open menu, the countdown, the held region and Record on
+  are photographed; ride `--light` for the light ones.
 - `capture_thumb.sh` `--capture-thumb`: the thumbnail a shot leaves
   (the capture spec's §4) under a real pointer, read off `screenshot
   status`'s `thumbnail` with `screenshot.thumbnailSeconds` at 3 over a flat
@@ -478,7 +479,8 @@ committed outputs as JSON, which `dev/remote.sh`, `dev/vm.sh` and
   no toast; a burst at a tenth speed with the card part way in from the
   right; the timeout with the pointer away and the card held past it under
   the pointer; a click opening the shot in the editor; a right click's
-  menu and each row but Pin (`--capture-pin`'s) clicked (Edit opening the
+  menu and each row but Pin (`--capture-pin`'s) and Copy text
+  (`--capture-text`'s) clicked (Edit opening the
   editor, Copy putting image/png back on the clipboard, Show in folder,
   Delete taking the file, Close keeping it); two fingers right springing back at 22px and closing at 67,
   a sideways wheel notch closing it, two fingers down deleting the file and
@@ -506,6 +508,19 @@ committed outputs as JSON, which `dev/remote.sh`, `dev/vm.sh` and
   and redone (present); state.json keeping the colour, width and tool.
   The editor with its shapes, the popover, the resized region and the file
   zoomed and panned photographed; ride `--light` for the light ones.
+- `capture_text.sh` `--capture-text`: the overlay's Text mode (the
+  capture spec's §9) on a real pointer and real keys over two foot
+  windows, one printing three known lines in monospace 20 and one flat:
+  `capture text` opening the overlay on the Text segment, a parked
+  pointer's tooltip, a real drag over the text window putting the three
+  lines on the clipboard word for word with one `TEXT COPIED` toast naming
+  the first line and the count, no file written and no thumbnail; a
+  window click on the flat window answering `NO TEXT FOUND` with the
+  clipboard untouched; `screenshot open ""`, T and a window click reading
+  the text again; and a `screenshot full` thumbnail's Copy text row
+  clicked, the lines read off the saved file. The overlay, its tooltip,
+  the held drag and the thumbnail's menu photographed; ride `--light` for
+  the light ones.
 - `capture_window.sh` `--capture-window`: a window shot taking one frame
   of the window itself (the capture spec's §3) over three floating foot
   windows of known colours, one half covered by another and one hung off
@@ -1289,8 +1304,10 @@ committed outputs as JSON, which `dev/remote.sh`, `dev/vm.sh` and
   bubble unfolds off its top edge, so the covered rungs are always the
   shallow ones and at least one frame carries a fraction of the card. Then
   at full speed the card at rest committing nothing for four seconds.
-- `ocr.sh` `--ocr`: the `capture` target's text and colour verbs against a
-  window carrying known text on a known background.
+- `ocr.sh` `--ocr`: the `capture` target's verbs against a window carrying
+  known text on a known background: `capture text` opening the overlay in
+  its Text mode with no slurp running, `textAt` reading the fixture off
+  the live screen, and the colour verbs through slurp's point mode.
 - `overnight.sh` `--overnight`: overnight enabled and disabled over IPC, the
   restore record's full shape in `overnight status` (the rig's honest
   backlight -1, no LEDs, no asusctl), the bar's moon glyph in the frame,
