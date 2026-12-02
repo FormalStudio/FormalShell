@@ -338,6 +338,12 @@ impl Bind {
     pub fn after_chord(&self) -> bool {
         self.release && self.passthrough && self.chord.names_its_modifier()
     }
+
+    /// Stays live while the window with the keyboard holds a shortcuts
+    /// inhibitor: what runs on the lock screen, and the way out.
+    pub fn outlives_inhibit(&self) -> bool {
+        self.locked || self.action == Action::ToggleShortcutsInhibit
+    }
 }
 
 /// The key and wheel binds of one shortcut. Hyprland runs every bind a
@@ -367,17 +373,30 @@ struct Run {
     action: Action,
     locked: bool,
     repeat: bool,
+    /// [`Bind::outlives_inhibit`].
+    kept: bool,
 }
 
 impl BindGroup {
     /// What the shortcut runs: on the lock screen only the actions of the
     /// binds marked `locked`, on a held key's repeat only those marked
-    /// `repeat`.
-    pub fn actions(&self, locked: bool, repeat: bool) -> impl Iterator<Item = &Action> {
+    /// `repeat`, under a shortcuts inhibitor only those that outlive it.
+    pub fn actions(
+        &self,
+        locked: bool,
+        repeat: bool,
+        inhibited: bool,
+    ) -> impl Iterator<Item = &Action> {
         self.actions
             .iter()
             .filter(move |run| (run.locked || !locked) && (run.repeat || !repeat))
+            .filter(move |run| run.kept || !inhibited)
             .map(|run| &run.action)
+    }
+
+    /// Some bind of the group stays live under a shortcuts inhibitor.
+    pub fn outlives_inhibit(&self) -> bool {
+        self.actions.iter().any(|run| run.kept)
     }
 }
 
@@ -674,11 +693,13 @@ impl Settings {
                 Some(run) => {
                     run.locked |= bind.locked;
                     run.repeat |= repeat;
+                    run.kept |= bind.outlives_inhibit();
                 }
                 None => group.actions.push(Run {
                     action: bind.action.clone(),
                     locked: bind.locked,
                     repeat,
+                    kept: bind.outlives_inhibit(),
                 }),
             }
         }
@@ -1008,8 +1029,12 @@ mod tests {
         ] }"#;
         let groups = Settings::parse(text, None).unwrap().bind_groups();
         let spawn = |command: &str| Action::Spawn(vec![command.to_owned()]);
-        let run =
-            |group: &BindGroup, locked| group.actions(locked, false).cloned().collect::<Vec<_>>();
+        let run = |group: &BindGroup, locked| {
+            group
+                .actions(locked, false, false)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
         assert_eq!(groups.len(), 2, "a pointer button has no shortcut");
 
         let alt = &groups[0];
@@ -1035,8 +1060,12 @@ mod tests {
         ] }"#;
         let groups = Settings::parse(text, None).unwrap().bind_groups();
         let spawn = |command: &str| Action::Spawn(vec![command.to_owned()]);
-        let run =
-            |group: &BindGroup, repeat| group.actions(false, repeat).cloned().collect::<Vec<_>>();
+        let run = |group: &BindGroup, repeat| {
+            group
+                .actions(false, repeat, false)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
         // A modifier let go: the bind a chord takes and the one it cannot
         // take are two registrations.
         let [plain, commit, up] = &groups[..] else {
@@ -1068,7 +1097,12 @@ mod tests {
         assert_eq!(after_chord, [true, false, false, false]);
         let groups = settings.bind_groups();
         let spawn = |command: &str| Action::Spawn(vec![command.to_owned()]);
-        let run = |group: &BindGroup| group.actions(false, false).cloned().collect::<Vec<_>>();
+        let run = |group: &BindGroup| {
+            group
+                .actions(false, false, false)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
         // The binds a chord with Alt takes are one registration, the one
         // it cannot take another.
         let [alone, commit] = &groups[..] else {

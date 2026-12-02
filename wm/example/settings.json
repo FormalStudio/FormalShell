@@ -156,6 +156,9 @@
     // The laptop's Copilot key sends Meta+Shift+F23.
     {"chord": "SUPER+SHIFT+F23", "action": "spawn", "args": ["ghostty", "--working-directory=/home/kyandesutter/.config/formalspec", "-e", "claude"], "title": "Claude"},
     {"chord": "SUPER+Q", "action": "close", "title": "Close"},
+    // A window that asks for every key (keyboard-shortcuts-inhibit: a VM viewer, a remote desktop) gets
+    // every chord but the binds marked "locked" and this one, which turns that off for it and on again.
+    {"chord": "SUPER+Escape", "action": "toggle-shortcuts-inhibit", "title": "Shortcuts to the window"},
     {"chord": "SUPER+SHIFT+F", "action": "fullscreen", "title": "Fullscreen"},
     {"chord": "SUPER+V", "action": "float", "title": "Float"},
     {"chord": "SUPER+B", "action": "spawn", "args": ["/opt/fspec/current/bin/helium"], "title": "Browser"},

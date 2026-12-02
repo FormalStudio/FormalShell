@@ -1,7 +1,8 @@
 //! `binds.handOver`: one window is handed the Super chords while it has the
-//! keyboard, and the binds on them are off the keys meanwhile.
+//! keyboard, and the binds on them are off the keys meanwhile. A window
+//! holding a shortcuts inhibitor is handed every key the same way.
 
-use formalwm_core::handover::Reserved;
+use formalwm_core::handover::{Reserved, Taken};
 use fs_wm_proto as proto;
 use shojiwm_rs::{ipc::ClientId, prelude::*};
 
@@ -22,8 +23,8 @@ pub struct HandOver {
     held: Option<Held>,
     /// The window the seat's keyboard is on.
     keyboard: Option<String>,
-    /// The keys are bound without the window's chords: `bind_keys` says.
-    pub active: bool,
+    /// What the keys were last bound without: `bind_keys` says.
+    pub bound: Option<Taken>,
 }
 
 pub fn setup() {
@@ -37,22 +38,43 @@ pub fn setup() {
 }
 
 impl Engine {
-    /// The chords that stay bound while the window's go to it: none unless
-    /// the keys are its own now. The keyboard on a layer surface or the lock
-    /// screen is not, and under the overview no key reaches a window.
-    pub fn handing(&self) -> Option<&Reserved> {
-        let held = self.handover.held.as_ref()?;
-        let typing = self.handover.keyboard.as_deref() == Some(held.window.as_str());
-        (typing && !self.overview.open).then_some(&held.reserved)
+    /// What the window with the keyboard takes off the binds. The keyboard
+    /// on a layer surface or the lock screen is on no window.
+    pub fn taking(&self) -> Option<Taken> {
+        let keyboard = self.handover.keyboard.as_deref();
+        let handed = self
+            .handover
+            .held
+            .as_ref()
+            .filter(|held| keyboard == Some(held.window.as_str()))
+            .map(|held| &held.reserved);
+        let inhibiting = self
+            .keyboard_window()
+            .is_some_and(|win| win.handle.shortcuts_inhibited().get_untracked());
+        let locked = COMPOSITOR.session.is_locked();
+        Taken::of(handed, inhibiting, locked, self.overview.open)
     }
 
-    /// Binds the keys again when the window's chords have to come off them
-    /// or go back on.
+    fn keyboard_window(&self) -> Option<&crate::engine::Win> {
+        self.windows.get(self.handover.keyboard.as_deref()?)
+    }
+
+    /// Binds the keys again when what the window takes changes.
     pub fn sync_handover(&mut self) {
-        if self.handing().is_some() != self.handover.active {
+        if self.taking() != self.handover.bound {
             self.bind_keys();
         }
         self.publish();
+    }
+
+    /// `toggle-shortcuts-inhibit`: the inhibitor of the window with the
+    /// keyboard off, or on again. The compositor answers through the
+    /// window's `shortcuts_inhibited`, which binds the keys again.
+    pub fn toggle_shortcuts_inhibit(&self) {
+        if let Some(win) = self.keyboard_window() {
+            let on = win.handle.shortcuts_inhibited().get_untracked();
+            win.handle.set_shortcuts_inhibited(!on);
+        }
     }
 
     pub fn hand_over(
@@ -64,18 +86,13 @@ impl Engine {
             Some(id) => Some(self.resolve(&id)?),
             None => self.model.focused_window().cloned(),
         };
-        let was = self.handover.active;
         self.handover.held = window.filter(|_| request.on).map(|window| Held {
             window,
             reserved: Reserved::new(&request.reserved),
             chords: request.reserved,
             client,
         });
-        // The list may be another one over the same window.
-        if was || self.handing().is_some() {
-            self.bind_keys();
-        }
-        self.publish();
+        self.sync_handover();
         Ok(())
     }
 
@@ -100,7 +117,7 @@ impl Engine {
         Some(proto::HandOver {
             window: self.public(&held.window),
             reserved: held.chords.clone(),
-            active: self.handover.active,
+            active: matches!(self.handover.bound, Some(Taken::HandOver(_))),
         })
     }
 }

@@ -62,6 +62,23 @@ else
   echo "not pressed: the bind would reach the real systemctl"
 fi
 
+step "a window that asks for every key (keyboard-shortcuts-inhibit): the binds marked locked and SUPER+Escape stay, the rest is its"
+heard() { printf '%-26s ran: %s heard: %s\n' "$1" "$(tr '\n' '|' < "$run/spied")" "$(grep '^key' "$run/vm.out" | cut -d' ' -f2 | tr '\n' ' ')"; : > "$run/spied"; : > "$run/vm.out"; }
+: > "$run/vm.out"; win vm --inhibit >> "$run/vm.out"; sleep 1.5
+echo "focus: $(focus_app), the client: $(grep inhibitor "$run/vm.out" | tr '\n' '|')"; : > "$run/vm.out"; : > "$run/spied"
+key Super+b; heard Super+b
+key Super+code:10; heard Super+code:10
+echo "workspace: $(ipc state.get | jq -r .focusedWorkspaceId), focus: $(focus_app)"
+key XF86AudioRaiseVolume; heard XF86AudioRaiseVolume
+key Super+Escape; echo "the client: $(grep inhibitor "$run/vm.out" | tr '\n' '|')"; heard Super+Escape
+key Super+b; heard "Super+b, let off"
+key Super+Escape; echo "the client: $(grep inhibitor "$run/vm.out" | tr '\n' '|')"; heard Super+Escape
+key Super+b; heard "Super+b, on again"
+win other > "$run/other.out"; sleep 1.5
+echo "focus: $(focus_app)"
+key Super+b; heard "Super+b, over another window"
+for app in vm other; do ipc window.close "{\"id\":\"$(id_of "$app")\"}" >/dev/null; done; sleep 0.8
+
 step "SUPER+Return opens the host's terminal, SUPER+Q closes the focused window"
 key Super+Return 1.5; ipc state.get | jq -c '[.windows[] | .appId]'
 key Super+q 1.2; ipc state.get | jq -c '[.windows[] | .appId]'

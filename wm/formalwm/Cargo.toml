@@ -9,14 +9,14 @@ formalwm-core = { path = "../core" }
 fs-wm-proto.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-shojiwm_rs = { git = "https://github.com/FormalSnake/ShojiWM.git", rev = "b2c3e461e67a9d146240d752621eb544b0e3dbf2" }
+shojiwm_rs = { git = "https://github.com/FormalSnake/ShojiWM.git", rev = "e6cd69dc60790e6e7e74c300059e8e1dc9f6402c" }
 tracing = "0.1"
 
 # The headless session of src/headless.rs: the compositor's state and a
 # client to connect to it.
 [dev-dependencies]
-shojiwm_lib = { git = "https://github.com/FormalSnake/ShojiWM.git", rev = "b2c3e461e67a9d146240d752621eb544b0e3dbf2" }
+shojiwm_lib = { git = "https://github.com/FormalSnake/ShojiWM.git", rev = "e6cd69dc60790e6e7e74c300059e8e1dc9f6402c" }
 smithay = { git = "https://github.com/bea4dev/smithay.git", rev = "c1253794ee2a7c466e88bb20dfdaabb4ccbfb2aa", default-features = false }
 wayland-client = "0.31.14"
-wayland-protocols = { version = "0.32.12", features = ["client", "staging"] }
+wayland-protocols = { version = "0.32.12", features = ["client", "staging", "unstable"] }
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }

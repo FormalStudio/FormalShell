@@ -47,6 +47,10 @@ use wayland_client::{
         wl_shm_pool, wl_surface,
     },
 };
+use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::{
+    zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1,
+    zwp_keyboard_shortcuts_inhibitor_v1::{self, ZwpKeyboardShortcutsInhibitorV1},
+};
 use wayland_protocols::xdg::{
     dialog::v1::client::{xdg_dialog_v1::XdgDialogV1, xdg_wm_dialog_v1::XdgWmDialogV1},
     shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base},
@@ -728,6 +732,8 @@ struct Client {
     configured: HashMap<ObjectId, (i32, i32)>,
     /// The states of each toplevel's last configure.
     states: HashMap<ObjectId, Vec<u32>>,
+    /// The last word on its shortcuts inhibitor: true for `active`.
+    inhibitor: Option<bool>,
 }
 
 impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Client {
@@ -843,9 +849,26 @@ ignore_events!(
     XdgToplevelTagManagerV1,
     XdgWmDialogV1,
     XdgDialogV1,
+    ZwpKeyboardShortcutsInhibitManagerV1,
     wl_seat::WlSeat,
     zwlr_layer_shell_v1::ZwlrLayerShellV1
 );
+
+impl Dispatch<ZwpKeyboardShortcutsInhibitorV1, ()> for Client {
+    fn event(
+        client: &mut Self,
+        _: &ZwpKeyboardShortcutsInhibitorV1,
+        event: zwp_keyboard_shortcuts_inhibitor_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        client.inhibitor = Some(matches!(
+            event,
+            zwp_keyboard_shortcuts_inhibitor_v1::Event::Active
+        ));
+    }
+}
 
 impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for Client {
     fn event(
@@ -1931,6 +1954,57 @@ fn two_outputs_and_the_touchpad() {
     session.roundtrip();
     assert_eq!(handed(), None);
     drop(shell);
+
+    // A window holding a shortcuts inhibitor is handed every key but the
+    // locked binds and SUPER+Escape, which turns the inhibitor off and on.
+    const ESC: u32 = 1;
+    const VOLUME_UP: u32 = 115;
+    let inhibited = || {
+        ask(|engine| Ok(engine.taking() == Some(formalwm_core::handover::Taken::Inhibit))).unwrap()
+    };
+    assert!(row("native").focused);
+    let inhibits: ZwpKeyboardShortcutsInhibitManagerV1 =
+        session.bind("zwp_keyboard_shortcuts_inhibit_manager_v1");
+    let inhibitor = inhibits.inhibit_shortcuts(&native, &seat, &session.queue.handle(), ());
+    session.roundtrip();
+    session.state.refresh_window_decorations().unwrap();
+    session.roundtrip();
+    assert!(inhibited());
+    assert_eq!(session.client.inhibitor, Some(true), "active at once");
+    session.typed();
+    session.chord(&[SUPER, Z]);
+    assert!(!zen(), "the bind is off the key");
+    assert_eq!(session.typed(), [SUPER, Z]);
+    session.chord(&[VOLUME_UP]);
+    assert!(session.typed().is_empty(), "a locked bind takes its key");
+    session.chord(&[SUPER, ESC]);
+    assert_eq!(session.client.inhibitor, Some(false));
+    assert!(!inhibited());
+    assert_eq!(session.typed(), [SUPER]);
+    session.chord(&[SUPER, Z]);
+    assert!(zen(), "the bind is back");
+    session.chord(&[SUPER, Z]);
+    assert!(!zen());
+    session.chord(&[SUPER, ESC]);
+    assert_eq!(session.client.inhibitor, Some(true));
+    assert!(inhibited());
+    // Not under the overview, and not once the inhibitor is gone.
+    overview(true);
+    assert!(!inhibited());
+    overview(false);
+    session.roundtrip();
+    assert!(inhibited());
+    inhibitor.destroy();
+    session.roundtrip();
+    session.state.refresh_window_decorations().unwrap();
+    session.roundtrip();
+    assert!(!inhibited());
+    session.typed();
+    session.chord(&[SUPER, Z]);
+    assert!(zen(), "the bind is back");
+    session.chord(&[SUPER, Z]);
+    assert!(!zen());
+    assert_eq!(session.typed(), [SUPER, SUPER]);
 
     // The keyboard is where the model has the focus, and the model where
     // the keyboard is. Two windows nobody has used yet, the newer one with

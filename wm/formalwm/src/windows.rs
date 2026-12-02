@@ -226,6 +226,10 @@ pub fn setup(signals: Signals) {
                 enter(move |engine| engine.pip_noticed(window));
             }
         });
+        scope.effect(move || {
+            let _ = window.shortcuts_inhibited().get();
+            enter(|engine| engine.sync_handover());
+        });
         // `vrr` 3, the pacing and the state follow what a client says it shows.
         scope.effect(move || {
             let _ = window.content_type().get();

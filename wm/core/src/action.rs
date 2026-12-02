@@ -47,6 +47,10 @@ pub enum Action {
     /// Open, close, or toggle without an argument.
     Overview(Option<bool>),
     Zen,
+    /// Turns the shortcuts inhibitor of the window with the keyboard off,
+    /// or on again (niri's `toggle-keyboard-shortcuts-inhibit`). A bind on
+    /// it stays live while the inhibitor holds the others off.
+    ToggleShortcutsInhibit,
     /// Drags the window under the pointer, on a pointer button.
     MoveWindow,
     ResizeWindow,
@@ -72,6 +76,7 @@ pub const NAMES: &[&str] = &[
     "move-to-workspace",
     "overview",
     "zen",
+    "toggle-shortcuts-inhibit",
     "move-window",
     "resize-window",
     "exit",
@@ -110,6 +115,7 @@ impl Action {
             "float" => no_args(Action::Float),
             "fit" => no_args(Action::Fit),
             "zen" => no_args(Action::Zen),
+            "toggle-shortcuts-inhibit" => no_args(Action::ToggleShortcutsInhibit),
             "move-window" => no_args(Action::MoveWindow),
             "resize-window" => no_args(Action::ResizeWindow),
             "exit" => no_args(Action::Exit),

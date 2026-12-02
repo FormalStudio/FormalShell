@@ -16,6 +16,9 @@
 //! draws its first frame MS after the first configure, as GTK 4 apps do;
 //! `--tag` gives it an xdg-toplevel-tag and `--content` a
 //! wp-content-type: enough to stand in for the windows the rules name.
+//! `--inhibit` asks for every key with keyboard-shortcuts-inhibit, as a VM
+//! viewer does, and prints `inhibitor active` or `inhibitor inactive` as the
+//! compositor says.
 
 use std::{error::Error, fs::File, io::Write};
 
@@ -28,9 +31,15 @@ use wayland_client::{
     },
 };
 use wayland_protocols::{
-    wp::content_type::v1::client::{
-        wp_content_type_manager_v1::WpContentTypeManagerV1,
-        wp_content_type_v1::{Type, WpContentTypeV1},
+    wp::{
+        content_type::v1::client::{
+            wp_content_type_manager_v1::WpContentTypeManagerV1,
+            wp_content_type_v1::{Type, WpContentTypeV1},
+        },
+        keyboard_shortcuts_inhibit::zv1::client::{
+            zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1,
+            zwp_keyboard_shortcuts_inhibitor_v1::{self, ZwpKeyboardShortcutsInhibitorV1},
+        },
     },
     xdg::{
         shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base},
@@ -48,6 +57,7 @@ struct Source {
     shell: Option<xdg_wm_base::XdgWmBase>,
     tags: Option<XdgToplevelTagManagerV1>,
     contents: Option<WpContentTypeManagerV1>,
+    inhibits: Option<ZwpKeyboardShortcutsInhibitManagerV1>,
     data: Option<wl_data_device_manager::WlDataDeviceManager>,
     device: Option<wl_data_device::WlDataDevice>,
     pointer: Option<wl_pointer::WlPointer>,
@@ -94,6 +104,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Source {
             "xdg_toplevel_tag_manager_v1" => source.tags = Some(registry.bind(name, 1, queue, ())),
             "wp_content_type_manager_v1" => {
                 source.contents = Some(registry.bind(name, 1, queue, ()))
+            }
+            "zwp_keyboard_shortcuts_inhibit_manager_v1" => {
+                source.inhibits = Some(registry.bind(name, 1, queue, ()))
             }
             "wl_data_device_manager" => {
                 source.data = Some(registry.bind(name, version.min(3), queue, ()))
@@ -314,6 +327,25 @@ impl Dispatch<wl_data_source::WlDataSource, ()> for Source {
     }
 }
 
+impl Dispatch<ZwpKeyboardShortcutsInhibitorV1, ()> for Source {
+    fn event(
+        _: &mut Self,
+        _: &ZwpKeyboardShortcutsInhibitorV1,
+        event: zwp_keyboard_shortcuts_inhibitor_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwp_keyboard_shortcuts_inhibitor_v1::Event::Active => println!("inhibitor active"),
+            zwp_keyboard_shortcuts_inhibitor_v1::Event::Inactive => {
+                println!("inhibitor inactive")
+            }
+            _ => {}
+        }
+    }
+}
+
 impl Dispatch<wl_data_device::WlDataDevice, ()> for Source {
     fn event(
         _: &mut Self,
@@ -339,14 +371,15 @@ delegate_noop!(Source: ignore wl_buffer::WlBuffer);
 delegate_noop!(Source: ignore XdgToplevelTagManagerV1);
 delegate_noop!(Source: ignore WpContentTypeManagerV1);
 delegate_noop!(Source: ignore WpContentTypeV1);
+delegate_noop!(Source: ignore ZwpKeyboardShortcutsInhibitManagerV1);
 delegate_noop!(Source: ignore wl_data_offer::WlDataOffer);
 
 fn main() -> Result<(), Box<dyn Error>> {
-    const USAGE: &str = "fwm-drag APP_ID [--title TITLE] [--size WxH] [--fixed] [--min WxH] [--max WxH] [--child] [--maximized] [--late MS] [--tag TAG] [--content photo|video|game]";
+    const USAGE: &str = "fwm-drag APP_ID [--title TITLE] [--size WxH] [--fixed] [--min WxH] [--max WxH] [--child] [--maximized] [--late MS] [--tag TAG] [--content photo|video|game] [--inhibit]";
     let mut args = std::env::args().skip(1);
     let app_id = args.next().ok_or(USAGE)?;
     let (mut title, mut size, mut fixed) = (app_id.clone(), (400, 300), false);
-    let (mut tag, mut content, mut late) = (None, None, 0);
+    let (mut tag, mut content, mut late, mut inhibit) = (None, None, 0, false);
     let (mut min, mut max, mut child, mut maximized) = ((0, 0), (0, 0), false, false);
     let dims = |text: Option<String>| -> Result<(u32, u32), Box<dyn Error>> {
         let text = text.ok_or(USAGE)?;
@@ -362,6 +395,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "--child" => child = true,
             "--maximized" => maximized = true,
             "--fixed" => fixed = true,
+            "--inhibit" => inhibit = true,
             "--late" => late = args.next().ok_or(USAGE)?.parse()?,
             "--tag" => tag = Some(args.next().ok_or(USAGE)?),
             "--content" => {
@@ -426,6 +460,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         contents
             .get_surface_content_type(&surface, &queue, ())
             .set_content_type(content);
+    }
+    if inhibit {
+        let inhibits = source
+            .inhibits
+            .clone()
+            .ok_or("no zwp_keyboard_shortcuts_inhibit_manager_v1")?;
+        inhibits.inhibit_shortcuts(&surface, &seat, &queue, ());
     }
     if min != (0, 0) {
         toplevel.set_min_size(min.0 as i32, min.1 as i32);

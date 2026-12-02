@@ -60,8 +60,9 @@ impl Engine {
             COMPOSITOR.key.unbind(&id);
         }
         let settings = self.settings.clone();
-        let handed = self.handing().cloned();
-        self.handover.active = handed.is_some();
+        let taken = self.taking();
+        self.handover.bound = taken.clone();
+        let inhibited = taken == Some(formalwm_core::handover::Taken::Inhibit);
         let mut drags = (None, None);
         for bind in &settings.binds {
             let modifier = || {
@@ -85,7 +86,10 @@ impl Engine {
         }
         for (index, group) in settings.bind_groups().into_iter().enumerate() {
             let chord = &settings.binds[group.index].chord;
-            if handed.as_ref().is_some_and(|kept| kept.hands(chord)) {
+            if taken
+                .as_ref()
+                .is_some_and(|taken| !taken.keeps(&group, chord))
+            {
                 continue;
             }
             let id = format!("formalwm:{index}");
@@ -100,7 +104,8 @@ impl Engine {
             let handler = move || {
                 let locked = COMPOSITOR.session.is_locked();
                 let repeat = COMPOSITOR.key.is_repeat();
-                let actions: Vec<Action> = group.actions(locked, repeat).cloned().collect();
+                let actions: Vec<Action> =
+                    group.actions(locked, repeat, inhibited).cloned().collect();
                 enter(move |engine| {
                     if pointed && let Some(at) = COMPOSITOR.cursor.get_position() {
                         engine.point_at((at.x, at.y));
@@ -265,6 +270,10 @@ impl Engine {
                 false
             }
             Action::Zen => self.model.set_zen(None, None),
+            Action::ToggleShortcutsInhibit => {
+                self.toggle_shortcuts_inhibit();
+                false
+            }
             Action::MoveWindow | Action::ResizeWindow => false,
             Action::Exit => {
                 crate::session::exit();

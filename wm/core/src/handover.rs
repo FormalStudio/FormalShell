@@ -2,9 +2,52 @@
 //! Super key is Command, so while one has the keyboard the binds on Super
 //! alone and on Super with Shift are let through to it, save the ones the
 //! shell reserves (`macApps.reservedBinds`). What `hyprland.lua` does with
-//! its `mac` submap.
+//! its `mac` submap. A window that holds a shortcuts inhibitor
+//! (`keyboard-shortcuts-inhibit-v1`, a VM viewer or a remote desktop) is
+//! handed every key the same way, save the binds that outlive it.
 
 use crate::chord::{Chord, Key, Mods};
+use crate::settings::BindGroup;
+
+/// What the window with the keyboard takes off the binds.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Taken {
+    /// `binds.handOver`: the Super chords, save the reserved ones.
+    HandOver(Reserved),
+    /// A shortcuts inhibitor: every key, save the binds that outlive it
+    /// ([`crate::settings::Bind::outlives_inhibit`]).
+    Inhibit,
+}
+
+impl Taken {
+    /// What the window with the keyboard takes. `handed`: the hand-over's
+    /// reserve when its window is the one with the keyboard. `inhibiting`:
+    /// that window holds an active shortcuts inhibitor, which wins. Nothing
+    /// on the lock screen or under the overview, where no key reaches a
+    /// window.
+    pub fn of(
+        handed: Option<&Reserved>,
+        inhibiting: bool,
+        locked: bool,
+        overview: bool,
+    ) -> Option<Self> {
+        if locked || overview {
+            return None;
+        }
+        if inhibiting {
+            return Some(Self::Inhibit);
+        }
+        handed.cloned().map(Self::HandOver)
+    }
+
+    /// Whether the group stays bound; `chord` is its first bind's.
+    pub fn keeps(&self, group: &BindGroup, chord: &Chord) -> bool {
+        match self {
+            Self::HandOver(reserved) => !reserved.hands(chord),
+            Self::Inhibit => group.outlives_inhibit(),
+        }
+    }
+}
 
 /// The chords that stay bound, compared the way the include compares them:
 /// case and spacing count for nothing, `CONTROL` is `CTRL`, and a digit is
@@ -140,6 +183,79 @@ mod tests {
         // A keycode off the number row is itself.
         assert!(!hands(&["SUPER + code:24"], "SUPER+code:24"));
         assert!(hands(&["SUPER + code:24"], "SUPER+code:25"));
+    }
+
+    #[test]
+    fn nothing_is_taken_on_the_lock_screen_or_under_the_overview() {
+        let reserved = Reserved::new(&[]);
+        for (locked, overview) in [(true, false), (false, true), (true, true)] {
+            assert_eq!(Taken::of(Some(&reserved), true, locked, overview), None);
+        }
+        assert_eq!(Taken::of(None, false, false, false), None);
+        assert_eq!(
+            Taken::of(Some(&reserved), false, false, false),
+            Some(Taken::HandOver(reserved.clone()))
+        );
+        // An inhibitor takes more than a hand-over.
+        assert_eq!(
+            Taken::of(Some(&reserved), true, false, false),
+            Some(Taken::Inhibit)
+        );
+        assert_eq!(Taken::of(None, true, false, false), Some(Taken::Inhibit));
+    }
+
+    #[test]
+    fn an_inhibitor_leaves_the_locked_binds_and_the_way_out() {
+        let text = r#"{ "binds": [
+            { "chord": "SUPER+Return", "action": "terminal" },
+            { "chord": "SUPER+code:10", "action": "workspace", "args": ["1"] },
+            { "chord": "SUPER+Escape", "action": "toggle-shortcuts-inhibit" },
+            { "chord": "XF86AudioRaiseVolume", "action": "spawn", "args": ["louder"], "locked": true, "repeat": true },
+            { "chord": "XF86AudioRaiseVolume", "action": "spawn", "args": ["osd"] },
+            { "chord": "ALT+Tab", "action": "focus-column", "args": ["right"] }
+        ] }"#;
+        let settings = crate::settings::Settings::parse(text, None).unwrap();
+        let kept: Vec<String> = settings
+            .bind_groups()
+            .iter()
+            .filter(|group| Taken::Inhibit.keeps(group, &settings.binds[group.index].chord))
+            .map(|group| group.shortcut.clone())
+            .collect();
+        let named = |shortcut: &str| {
+            settings
+                .bind_groups()
+                .into_iter()
+                .find(|group| group.shortcut == shortcut)
+                .unwrap()
+        };
+        assert_eq!(kept.len(), 2, "{kept:?}");
+        assert!(kept.contains(&named("XF86AudioRaiseVolume").shortcut));
+        let escape = settings.binds[2].chord.shortcut().unwrap();
+        assert!(kept.contains(&escape));
+        // A kept chord runs only the binds that outlive the inhibitor.
+        let volume = named("XF86AudioRaiseVolume");
+        let louder = crate::action::Action::Spawn(vec!["louder".into()]);
+        let osd = crate::action::Action::Spawn(vec!["osd".into()]);
+        let runs = |inhibited| {
+            volume
+                .actions(false, false, inhibited)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(runs(true), std::slice::from_ref(&louder));
+        assert_eq!(runs(false), [louder, osd]);
+        // A hand-over keeps what its reserve says.
+        let handed = Taken::HandOver(Reserved::new(&["SUPER+Escape".into()]));
+        let keeps = |index: usize| {
+            let chord = &settings.binds[index].chord;
+            let group = settings
+                .bind_groups()
+                .into_iter()
+                .find(|group| Some(&group.shortcut) == chord.shortcut().as_ref())
+                .unwrap();
+            handed.keeps(&group, chord)
+        };
+        assert!(!keeps(0) && !keeps(1) && keeps(2) && keeps(5));
     }
 
     #[test]

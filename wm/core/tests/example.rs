@@ -21,7 +21,7 @@ fn the_shared_file_loads_on_its_own() {
     let settings = example(None);
     assert_eq!(settings.workspaces.len(), 9);
     assert!(settings.workspaces[0].ends_with("web"));
-    assert_eq!(settings.binds.len(), 74);
+    assert_eq!(settings.binds.len(), 75);
     assert_eq!(settings.rules.len(), 23);
     assert_eq!(settings.layers.len(), 11);
     assert_eq!(settings.opacity, 1.0);
