@@ -12,7 +12,7 @@ use fs_devices::bluetooth::{self as model, Device};
 use fs_types::BtAddress;
 
 use super::{Effect, Panel, View};
-use crate::services::devices::bluetooth::{ActionKind, Bluetooth as Bt, Cmd, send};
+use crate::services::devices::bluetooth::{ActionKind, BOND_LOST, Bluetooth as Bt, Cmd, send};
 use crate::services::wants::Source;
 use crate::store::{Store, Topic};
 use crate::ui::{El, Event, Ink, On, Variant, What, w};
@@ -117,6 +117,7 @@ fn activate(bt: &Bt, address: BtAddress) {
         address,
         match bucket {
             Bucket::Connected => ActionKind::Disconnect,
+            Bucket::Paired if bt.failure == Some((address, BOND_LOST)) => ActionKind::Repair,
             Bucket::Paired => ActionKind::Connect,
             Bucket::Available => ActionKind::Pair,
         },

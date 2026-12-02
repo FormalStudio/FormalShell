@@ -28,9 +28,16 @@ use crate::store;
 
 const ACTION_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// A paired device's failure once it has forgotten this adapter; tapping the
+/// row again runs [`ActionKind::Repair`].
+pub const BOND_LOST: &str = "PAIRING LOST: PUT IT IN PAIRING MODE, THEN TAP AGAIN";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActionKind {
     Pair,
+    /// Forgets the bond the device dropped and pairs it again once discovery
+    /// finds it in pairing mode.
+    Repair,
     Connect,
     Disconnect,
     Forget,
@@ -42,7 +49,7 @@ impl ActionKind {
     /// The row's status line while it runs.
     pub fn text(self) -> &'static str {
         match self {
-            ActionKind::Pair => "Pairing\u{2026}",
+            ActionKind::Pair | ActionKind::Repair => "Pairing\u{2026}",
             ActionKind::Connect => "Connecting\u{2026}",
             ActionKind::Disconnect => "Disconnecting\u{2026}",
             ActionKind::Forget => "Forgetting\u{2026}",
@@ -424,22 +431,29 @@ async fn run_action(b: &fs_bluez::Bluez, address: BtAddress, kind: ActionKind) -
         ActionKind::Connect => b.connect_device(address).await,
         ActionKind::Disconnect => b.disconnect_device(address).await,
         ActionKind::Forget => b.remove(address).await,
-        ActionKind::Pair => match pair(b, address).await {
-            Ok(()) => match b.set_trusted(address, true).await {
-                Ok(()) => b.connect_device(address).await,
-                Err(e) => Err(e),
-            },
+        ActionKind::Pair => pair_and_connect(b, address).await,
+        ActionKind::Repair => match b.remove(address).await {
+            Ok(()) => pair_and_connect(b, address).await,
             Err(e) => Err(e),
         },
         ActionKind::Trust | ActionKind::Untrust => b.set_trusted(address, kind == ActionKind::Trust).await,
     };
     let err = out.err()?;
     eprintln!("bluetooth: {address}: {err}");
+    if kind == ActionKind::Connect && err.is_bond_lost() {
+        return Some(BOND_LOST);
+    }
     Some(match kind {
         ActionKind::Trust => "TRUST FAILED",
         ActionKind::Untrust => "UNTRUST FAILED",
         _ => "FAILED",
     })
+}
+
+async fn pair_and_connect(b: &fs_bluez::Bluez, address: BtAddress) -> fs_bluez::Result<()> {
+    pair(b, address).await?;
+    b.set_trusted(address, true).await?;
+    b.connect_device(address).await
 }
 
 /// BlueZ refuses an SSP pairing that wants a confirmation when no agent is
@@ -476,7 +490,18 @@ async fn pair(b: &fs_bluez::Bluez, address: BtAddress) -> fs_bluez::Result<()> {
         }
         future::pending().await
     };
-    b.pair(address).or(answer).await
+    let attempt = async {
+        loop {
+            match b.pair(address).await {
+                // Just forgotten by a repair: BlueZ knows it again once discovery sees it.
+                Err(fs_bluez::Error::UnknownDevice(_)) => {
+                    async_io::Timer::after(Duration::from_millis(500)).await;
+                }
+                out => return out,
+            }
+        }
+    };
+    attempt.or(answer).await
 }
 
 #[cfg(test)]

@@ -62,6 +62,12 @@ impl Error {
     pub fn is_in_progress(&self) -> bool {
         self.bluez_name() == Some("org.bluez.Error.InProgress")
     }
+
+    /// The remote refused the link key BlueZ holds for it: it forgot the
+    /// pairing, and only a new one reconnects it.
+    pub fn is_bond_lost(&self) -> bool {
+        matches!(self, Error::Bus(zbus::Error::MethodError(_, Some(m), _)) if m == "br-connection-key-missing")
+    }
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
