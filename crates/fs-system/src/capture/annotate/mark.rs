@@ -86,15 +86,24 @@ pub fn ink_on(c: [u8; 4]) -> [u8; 4] {
     if l > 160.0 { [0, 0, 0, 255] } else { [255, 255, 255, 255] }
 }
 
-/// An arrow's head: its length along the shaft and its half width, cut
+/// An arrow's head: its length along the shaft and its half width. Four
+/// stroke widths and a floor that keeps a thin arrow's head readable, cut
 /// down on a short arrow so the heads never meet.
 pub(super) fn head(s: &Shape) -> (f64, f64) {
     let (a, b) = (s.points[0], s.points[1]);
     let len = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
     let heads = if matches!(s.kind, Kind::Arrow { double: true }) { 2.5 } else { 1.5 };
-    let l = (3.5 * s.stroke() + 6.0 * s.unit).min(len / heads);
-    (l, l * 0.5)
+    let l = (4.0 * s.stroke() + 12.0 * s.unit).min(len / heads);
+    (l, l * HEAD_SPREAD)
 }
+
+/// A head's half width over its length.
+const HEAD_SPREAD: f64 = 0.55;
+/// Where the head's back edge meets the shaft, as a share of its length.
+const HEAD_NOTCH: f64 = 0.85;
+/// Where the shaft stops, as a share of the head's length back from the
+/// tip: its round cap stays inside the head however wide the stroke.
+const SHAFT_END: f64 = 0.6;
 
 fn arrow(s: &Shape, double: bool) -> Vec<Mark> {
     let (a, b) = (s.points[0], s.points[1]);
@@ -108,7 +117,7 @@ fn arrow(s: &Shape, double: bool) -> Vec<Mark> {
     let tip = |t: (f64, f64), sign: f64| {
         let (ux, uy) = (ux * sign, uy * sign);
         let base = (t.0 - ux * l, t.1 - uy * l);
-        let notch = (t.0 - ux * l * 0.8, t.1 - uy * l * 0.8);
+        let notch = (t.0 - ux * l * HEAD_NOTCH, t.1 - uy * l * HEAD_NOTCH);
         vec![
             Seg::Move(t.0, t.1),
             Seg::Line(base.0 - uy * hw, base.1 + ux * hw),
@@ -117,7 +126,7 @@ fn arrow(s: &Shape, double: bool) -> Vec<Mark> {
             Seg::Close,
         ]
     };
-    let inset = l * 0.7;
+    let inset = l * SHAFT_END;
     let start = if double { (a.0 + ux * inset, a.1 + uy * inset) } else { a };
     let end = (b.0 - ux * inset, b.1 - uy * inset);
     let color = s.color;
@@ -218,6 +227,26 @@ mod tests {
         assert_eq!(path[0], Seg::Move(200.0, 0.0));
         let two = shape(Kind::Arrow { double: true }, &[(0.0, 0.0), (200.0, 0.0)]);
         assert_eq!(shape_marks(&two).len(), 3);
+    }
+
+    #[test]
+    fn an_arrow_head_is_four_strokes_long_or_more_and_hides_the_shaft_end() {
+        for level in 0..3 {
+            let mut s = shape(Kind::Arrow { double: false }, &[(0.0, 0.0), (400.0, 0.0)]);
+            s.level = level;
+            let w = s.stroke();
+            let m = shape_marks(&s);
+            let Mark::Fill { path, .. } = &m[1] else { panic!() };
+            let Seg::Line(bx, by) = path[1] else { panic!() };
+            let (l, hw) = (400.0 - bx, by.abs());
+            assert!(l >= 4.0 * w && l >= 16.0, "level {level}: a head {l} long on a {w} stroke");
+            assert!(hw * 2.0 >= 2.0 * w, "level {level}: a head {hw} half wide on a {w} stroke");
+            let Mark::Stroke { path, .. } = &m[0] else { panic!() };
+            let Seg::Line(ex, _) = path[1] else { panic!() };
+            // The shaft's round cap reaches half a stroke past its end.
+            assert!(400.0 - ex - w / 2.0 > 0.0 && 400.0 - ex <= l, "level {level}: the shaft pokes past the head");
+            assert!(hw * (400.0 - ex - w / 2.0) / l >= w / 2.0, "level {level}: the shaft is wider than the head where it ends");
+        }
     }
 
     #[test]
