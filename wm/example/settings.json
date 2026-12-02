@@ -80,6 +80,9 @@
     {"match": {"appId": "org.vinegarhq.Sober"}, "content": "game"},
     // Wine leaves the pointer on screen in a game played on a controller.
     {"match": {"appId": "steam_app_[0-9]+"}, "content": "game", "idlePointer": 3},
+    // Proton started outside Steam (Epic's launcher) names every game steam_proton. Fortnite recentres
+    // the pointer instead of locking it, so unconfined it slides onto the next output and clicks miss.
+    {"match": {"appId": "steam_proton"}, "content": "game", "idlePointer": 3, "confinePointer": true},
     // YouTube Music, a Chromium app window named after its URL.
     {"match": {"appId": "chrome-music.youtube.com__-Default"}, "workspace": 8},
     // Minecraft locks the pointer with an X11 grab and a recentring warp.
@@ -91,6 +94,10 @@
     {"match": {"title": "[Pp]icture[ -][Ii]n[ -][Pp]icture"}, "float": true, "pin": true, "size": ["28%", "28%"], "position": {"anchor": "bottom-right", "inset": 16}},
     // Its document picture-in-picture and any other popup it maps floating.
     {"match": {"appId": "helium", "floating": true}, "pin": true, "size": ["28%", "28%"], "position": {"anchor": "bottom-right", "inset": 16}},
+    // A notification rests bare and pinned in its output's bottom-right corner, over the windows and without
+    // the keyboard, without a rule: a floating window titled "Notifications" or "Toasts" (Epic's launcher draws
+    // its toasts in one). "notification": true makes any window one, "notification": false keeps one out, and a
+    // rule's own float, pin, position, frame or noBlur speaks over the look.
     // Chrome's built-in notification: no app id and no title.
     {"match": {"appId": "", "title": ""}, "float": true, "pin": true, "position": {"anchor": "top-right", "inset": 16}},
     // NativeDesktop's popovers leave a transparent margin the blur would frost.

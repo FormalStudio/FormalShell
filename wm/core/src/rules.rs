@@ -2,6 +2,8 @@
 //! goes and how it is treated. Every matching rule applies, in order, a
 //! later one winning where two set the same thing.
 
+use std::sync::LazyLock;
+
 use regex::Regex;
 
 use crate::geom::Rect;
@@ -105,6 +107,10 @@ pub struct Effect {
     pub pin: Option<bool>,
     /// Picture in picture, whatever the window says of itself.
     pub pip: Option<bool>,
+    /// A notification, whatever the window says of itself: it arrives
+    /// without the keyboard and, where no rule says otherwise, floats bare
+    /// and pinned in the output's bottom-right corner.
+    pub notification: Option<bool>,
     pub size: Option<(Length, Length)>,
     pub position: Option<Position>,
     pub opacity: Option<f64>,
@@ -150,22 +156,13 @@ impl Matcher {
     }
 }
 
-/// The rules' sum for one window. `float` is always decided: the window's
-/// own wish stands where no rule speaks.
-pub fn resolve(rules: &[Rule], facts: &Facts<'_>) -> Effect {
-    let mut sum = Effect {
-        float: Some(facts.floating),
-        ..Effect::default()
-    };
-    for rule in rules {
-        if !rule.matcher.matches(facts, sum.float == Some(true)) {
-            continue;
-        }
-        let effect = &rule.effect;
+impl Effect {
+    /// What `other` sets replaces what this has.
+    fn take(&mut self, other: &Effect) {
         macro_rules! take {
             ($($field:ident),*) => {
-                $(if effect.$field.is_some() {
-                    sum.$field = effect.$field.clone();
+                $(if other.$field.is_some() {
+                    self.$field = other.$field.clone();
                 })*
             };
         }
@@ -175,6 +172,7 @@ pub fn resolve(rules: &[Rule], facts: &Facts<'_>) -> Effect {
             float,
             pin,
             pip,
+            notification,
             size,
             position,
             opacity,
@@ -186,6 +184,55 @@ pub fn resolve(rules: &[Rule], facts: &Facts<'_>) -> Effect {
             idle_pointer
         );
     }
+}
+
+/// How far a notification rests from its output's corner.
+const NOTIFICATION_INSET: f64 = 16.0;
+
+/// A floating window titled as an app's toasts, as Tauri and Electron apps
+/// title the transparent window they draw their notifications in.
+fn says_notification(facts: &Facts<'_>) -> bool {
+    static TITLE: LazyLock<Pattern> =
+        LazyLock::new(|| Pattern::new("(?i)notifications?|toasts?").expect("the pattern is valid"));
+    facts.floating && TITLE.matches(facts.title.trim())
+}
+
+/// The rules' sum for one window. `float` is always decided: the window's
+/// own wish stands where no rule speaks. A notification's look stands where
+/// no rule speaks either.
+pub fn resolve(rules: &[Rule], facts: &Facts<'_>) -> Effect {
+    let mut ruled = Effect::default();
+    for rule in rules {
+        if rule
+            .matcher
+            .matches(facts, ruled.float.unwrap_or(facts.floating))
+        {
+            ruled.take(&rule.effect);
+        }
+    }
+    let notification = ruled
+        .notification
+        .unwrap_or_else(|| says_notification(facts));
+    let mut sum = if notification {
+        Effect {
+            float: Some(true),
+            pin: Some(true),
+            notification: Some(true),
+            position: Some(Position {
+                anchor: Anchor::BottomRight,
+                inset: NOTIFICATION_INSET,
+            }),
+            no_blur: Some(true),
+            frame: Some(false),
+            ..Effect::default()
+        }
+    } else {
+        Effect {
+            float: Some(facts.floating),
+            ..Effect::default()
+        }
+    };
+    sum.take(&ruled);
     sum
 }
 
@@ -338,6 +385,78 @@ mod tests {
         let sum = resolve(&rules, &facts("", ""));
         assert_eq!(sum.position.unwrap().anchor, Anchor::TopRight);
         assert_eq!(resolve(&rules, &facts("ghostty", "")).position, None);
+    }
+
+    #[test]
+    fn a_float_titled_as_toasts_is_a_bare_pinned_notification_in_the_corner() {
+        let toasts = Facts {
+            floating: true,
+            ..facts("EpicGamesLauncher", "Notifications")
+        };
+        let sum = resolve(&[], &toasts);
+        assert_eq!(sum.notification, Some(true));
+        assert_eq!(sum.float, Some(true));
+        assert_eq!(sum.pin, Some(true));
+        assert_eq!(sum.frame, Some(false));
+        assert_eq!(sum.no_blur, Some(true));
+        assert_eq!(sum.position.unwrap().anchor, Anchor::BottomRight);
+        for title in ["Toasts", "toast", "Notification"] {
+            let facts = Facts {
+                floating: true,
+                ..facts("app", title)
+            };
+            assert_eq!(resolve(&[], &facts).notification, Some(true), "{title}");
+        }
+
+        // A tiled window of that name is a page, as a browser's tab is.
+        assert_eq!(
+            resolve(&[], &facts("helium", "Notifications")).notification,
+            None
+        );
+        let page = Facts {
+            floating: true,
+            ..facts("helium", "Notifications - GitHub")
+        };
+        assert_eq!(resolve(&[], &page).notification, None);
+
+        // A rule speaks over the look, and can say it is none.
+        let corner = rule(
+            Some("EpicGamesLauncher"),
+            None,
+            Effect {
+                position: Some(Position {
+                    anchor: Anchor::TopRight,
+                    inset: 8.0,
+                }),
+                ..Effect::default()
+            },
+        );
+        let sum = resolve(&[corner], &toasts);
+        assert_eq!(sum.position.unwrap().anchor, Anchor::TopRight);
+        assert_eq!(sum.frame, Some(false));
+        let none = rule(
+            Some("EpicGamesLauncher"),
+            None,
+            Effect {
+                notification: Some(false),
+                ..Effect::default()
+            },
+        );
+        let sum = resolve(&[none], &toasts);
+        assert_eq!(sum.notification, Some(false));
+        assert_eq!((sum.float, sum.pin, sum.frame), (Some(true), None, None));
+
+        // And can make one of a window that does not say it.
+        let made = rule(
+            Some("ghostty"),
+            None,
+            Effect {
+                notification: Some(true),
+                ..Effect::default()
+            },
+        );
+        let sum = resolve(&[made], &facts("ghostty", "x"));
+        assert_eq!((sum.float, sum.pin), (Some(true), Some(true)));
     }
 
     #[test]

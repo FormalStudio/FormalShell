@@ -5015,6 +5015,62 @@ fn a_float_that_draws_itself_at_a_new_size_takes_it_about_its_middle() {
     assert_eq!(session.configured(&top), (400, 500));
 }
 
+/// Epic's launcher draws its toasts in a transparent window of a fixed size
+/// titled Notifications, the card at its bottom.
+#[test]
+fn a_float_titled_as_notifications_rests_bare_in_the_corner_without_the_keyboard() {
+    use crate::windows::BLUR;
+    use formalwm_core::model::Layer;
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut session = Session::new("toasts", HOST, &[test_display("TEST-1")]);
+    let main = session.open("toast-main");
+    session.draw(&main, 640, 480);
+    settle();
+    session.caught_up();
+    assert_eq!(focused_app().as_deref(), Some("toast-main"));
+
+    let (toasts, top) = session.bare("toast-app");
+    top.set_title("Notifications".into());
+    top.set_min_size(380, 500);
+    top.set_max_size(380, 500);
+    session.commit(&toasts);
+    session.draw(&toasts, 380, 500);
+    settle();
+    session.caught_up();
+    let (w, h) = (WIDTH as i32, HEIGHT as i32);
+    assert_eq!(
+        placed("toast-app"),
+        ((w - 16 - 380, h - 16 - 500), (380, 500)),
+        "in the bottom-right corner"
+    );
+    let id = id_of_app("toast-app");
+    let seen = look(&id);
+    assert!(seen.floating && seen.pinned);
+    assert_eq!(seen.layer, Layer::Pinned, "over the windows");
+    session.state.refresh_window_decorations().unwrap();
+    assert!(rings(&session, &id).0.is_empty(), "no frame");
+    let blurred = ask(|engine| Ok(engine.windows[&id].handle.state(&BLUR).get_untracked()));
+    assert!(!blurred.unwrap(), "nothing blurred behind it");
+    assert_eq!(
+        focused_app().as_deref(),
+        Some("toast-main"),
+        "the keyboard stays where it was"
+    );
+
+    // Down to one card: the corner holds.
+    top.set_min_size(380, 120);
+    top.set_max_size(380, 120);
+    session.draw(&toasts, 380, 120);
+    settle();
+    session.caught_up();
+    assert_eq!(
+        placed("toast-app"),
+        ((w - 16 - 380, h - 16 - 120), (380, 120))
+    );
+}
+
 /// At these scales the frame's two 1 px lines are two pixels each, more
 /// than the two logical pixels a side they are counted as.
 #[test]

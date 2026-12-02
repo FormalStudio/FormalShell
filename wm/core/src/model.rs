@@ -196,6 +196,8 @@ pub struct WindowRec {
     pub pinned: bool,
     /// Picture in picture: pinned, and drawn over every window of its output.
     pub pip: bool,
+    /// Arrives without the keyboard, as a picture does.
+    pub notification: bool,
     pub urgent: bool,
     /// The most the client will draw, 0 on an axis it leaves free.
     pub max_size: Option<(f64, f64)>,
@@ -211,6 +213,7 @@ pub struct Placement {
     pub float_rect: Option<Rect>,
     pub pinned: bool,
     pub pip: bool,
+    pub notification: bool,
     pub fullscreen: bool,
 }
 
@@ -638,6 +641,7 @@ impl Model {
             float_rect,
             pinned: (placement.pinned && floating) || pip,
             pip,
+            notification: placement.notification && floating,
             urgent: false,
             max_size: None,
         });
@@ -683,7 +687,10 @@ impl Model {
     }
 
     fn attach(&mut self, id: &str, workspace: &str, column: Option<usize>) {
-        let Some((floating, pip)) = self.window(id).map(|w| (w.floating, w.pip)) else {
+        let Some((floating, quiet)) = self
+            .window(id)
+            .map(|w| (w.floating, w.floating && (w.pip || w.notification)))
+        else {
             return;
         };
         let width = self.options.default_width;
@@ -691,9 +698,10 @@ impl Model {
         let Some(ws) = self.workspace_mut(workspace) else {
             return;
         };
-        if pip {
-            // Under the other floats in the focus order: a picture arrives
-            // without the keyboard, and takes it when it is pressed.
+        if quiet {
+            // Under the other floats in the focus order: a picture or a
+            // notification arrives without the keyboard, and takes it when
+            // it is pressed.
             ws.floats.insert(0, id.to_owned());
         } else if floating {
             ws.floats.push(id.to_owned());
@@ -728,10 +736,10 @@ impl Model {
             }
             Home::Workspace(workspace) => {
                 let strip_w = self.strip_w(&workspace);
-                let pips: Vec<WinId> = self
+                let quiet: Vec<WinId> = self
                     .windows
                     .iter()
-                    .filter(|w| w.pip)
+                    .filter(|w| w.pip || w.notification)
                     .map(|w| w.id.clone())
                     .collect();
                 if let Some(ws) = self.workspace_mut(&workspace) {
@@ -740,11 +748,11 @@ impl Model {
                     let was_top = ws.floats.last().is_some_and(|w| w == id);
                     ws.floats.retain(|w| w != id);
                     // The focus a float leaves does not fall to a picture
-                    // while there is a tile to take it.
-                    let to_picture = was_top
+                    // or a notification while there is a tile to take it.
+                    let to_quiet = was_top
                         && !ws.tape.is_empty()
-                        && ws.floats.last().is_some_and(|w| pips.contains(w));
-                    if ws.floats.is_empty() || to_picture {
+                        && ws.floats.last().is_some_and(|w| quiet.contains(w));
+                    if ws.floats.is_empty() || to_quiet {
                         ws.float_focused = false;
                     }
                     ws.unmark(id);

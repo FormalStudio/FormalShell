@@ -265,6 +265,7 @@ struct RuleFile {
     float: Option<bool>,
     pin: Option<bool>,
     pip: Option<bool>,
+    notification: Option<bool>,
     size: Option<[LengthFile; 2]>,
     position: Option<PositionFile>,
     opacity: Option<f64>,
@@ -552,6 +553,7 @@ impl Settings {
                     float: rule.float,
                     pin: rule.pin,
                     pip: rule.pip,
+                    notification: rule.notification,
                     size: match &rule.size {
                         Some([w, h]) => Some((length(w)?, length(h)?)),
                         None => None,

@@ -356,6 +356,7 @@ impl Engine {
                 float_rect,
                 pinned: effect.pin.unwrap_or(false),
                 pip,
+                notification: effect.notification == Some(true),
                 fullscreen,
             },
         );
@@ -601,9 +602,10 @@ impl Engine {
 
     /// A settled float's client drew itself at a size it was not told, as a
     /// mirror of a phone turned on its side does: Wayland leaves a float's
-    /// size to it, so the float takes it about the same middle, kept on its
-    /// output. A size rule or a shell's overlay keeps its own size, a picture
-    /// its rest, and a resize in hand is not fought.
+    /// size to it, so the float takes it about the same middle, or the same
+    /// corner when a rule puts it in one (a notification growing a toast),
+    /// kept on its output. A size rule or a shell's overlay keeps its own
+    /// size, a picture its rest, and a resize in hand is not fought.
     pub(crate) fn redrawn(&mut self, window: Window, size: (f64, f64)) {
         let id = window.id();
         let Some(win) = self.windows.get_mut(&id) else {
@@ -620,6 +622,7 @@ impl Engine {
             return;
         }
         let ruled = win.effect.size.is_some();
+        let anchor = win.effect.position.map(|position| position.anchor);
         let Some(record) = self.model.window(&id) else {
             return;
         };
@@ -644,9 +647,17 @@ impl Engine {
         };
         let rest = record.float_rect.translate(output.x, output.y);
         let (w, h) = (size.0.min(output.w), size.1.min(output.h));
+        let (right, bottom) = (rest.x + rest.w, rest.y + rest.h);
         let (cx, cy) = (rest.x + rest.w / 2.0, rest.y + rest.h / 2.0);
-        let x = (cx - w / 2.0).clamp(output.x, output.x + output.w - w);
-        let y = (cy - h / 2.0).clamp(output.y, output.y + output.h - h);
+        let (x, y) = match anchor {
+            Some(rules::Anchor::TopLeft) => (rest.x, rest.y),
+            Some(rules::Anchor::TopRight) => (right - w, rest.y),
+            Some(rules::Anchor::BottomLeft) => (rest.x, bottom - h),
+            Some(rules::Anchor::BottomRight) => (right - w, bottom - h),
+            Some(rules::Anchor::Center) | None => (cx - w / 2.0, cy - h / 2.0),
+        };
+        let x = x.clamp(output.x, output.x + output.w - w);
+        let y = y.clamp(output.y, output.y + output.h - h);
         if self.model.place(&id, Box2::new(x.round(), y.round(), w, h)) {
             self.scene.sync(&self.model);
             self.scene.land(&id);
