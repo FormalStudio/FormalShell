@@ -136,6 +136,7 @@ and 2 of border.
 | `workspaceId` empty on an overlay, `overlay`, `shown` | rig | `session.sh`: the console parked, shown, parked |
 | `focused`, `floating`, `fullscreen` | rig | `session.sh`, `session2.sh` |
 | `windows[].urgent` | unit | `zen_fullscreen_urgency_and_the_shown_overlay` |
+| `windows[].content` | rig, headless, unit | `game`, `video` or `photo`, the rule's before the client's, the value the VRR and pacing policies read: `misc.sh` reads `game` for `steam_app_1` by its rule, `video` and `photo` for clients that declare them, empty for a plain window; headless `the_g815s_three_displays` the same for `steam_app_1` and a plain window; `a_window_says_what_it_shows` |
 | `column`, `row`, -1 when floating | rig | `tape.sh`, `session2.sh` |
 | `rect` is the layout's, not a frame of the animation | rig | `motion.sh` reads the frames from the engine's frame log while `state.get` already has the target |
 | `focusedWindowId`, `focusedWorkspaceId`, `focusedOutput`, `overview` | rig | `session.sh` |
@@ -375,6 +376,7 @@ Pressed through wtype with FormalShell running and a recorder standing in for
 | 680-683 | `nd-hello` popups without blur | no | no Xwayland on the rig; the matcher in `tag_and_xwayland_matchers` |
 | 688 | Atoll's tag floats | rig | `rules.sh`: `com.apple.TextEdit` tagged `atoll` floats at its own 420x260; untagged it tiles |
 | | A dialog of no rule floats at its own size | rig | `rules.sh`: `[352,284 320x200]` |
+| | Steam's desktop toasts (`steam`, `notificationtoasts_\d+_desktop`) rest as a notification | rig, unit | `rules.sh`: `notificationtoasts_3_desktop` floats at `[648,632 360x120]`, 16 off the bottom-right corner, and the keyboard stays on the terminal under it; a `steam` window titled `Steam` tiles at `[518,10 496x748]`; the rule alone makes it one, without the title heuristic, in `the_rules_place_the_apps_they_name`. The real toast is an X11 window: no Xwayland on the rig |
 
 ### Layer rules (697 to 716)
 
@@ -399,6 +401,7 @@ Pressed through wtype with FormalShell running and a recorder standing in for
 | Opacity 0.96 | rig | `host.sh` reloaded onto the g815's file: 45 45 45 over white, where 0.96 of the terminal's 36 and 0.04 of 255 is 44.8 |
 | `vrr = 2` on the desk: on while a window is fullscreen | rig, headless | `misc.sh`: asked of the core with a window fullscreen, not before and not after; headless the same on the second output |
 | `vrr = 3` on the panel: on for a fullscreen game or video | rig, unit | `misc.sh` after a reload onto `vrr` 3: not for a plain window or a photo, asked for `steam_app_1` by its rule and for a client that declares video |
+| Low-latency pacing under a fullscreen game, render-ahead otherwise; no setting | rig, headless, unit | `misc.sh`: the core logs `frame pacing changed` with `LowLatency` for the output while `steam_app_1` is fullscreen and `Throughput` before, after, and for a fullscreen plain window, video or photo; headless `the_g815s_three_displays`: low latency on eDP-1 alone while `steam_app_1` is fullscreen there, not while it is tiled, not for a fullscreen plain window on any output; `a_fullscreen_game_alone_paces_for_latency`. What the latency gains on a real panel needs the g815 |
 | A panel that does switch VRR on | no | the rig's connector is not `vrr_capable`; the core refuses with a warning and stays fixed |
 | `direct_scanout = 0` | headless | as line 294 above |
 | The environment | rig | `host.sh` |

@@ -72,6 +72,17 @@ ipc state.get | jq -r '.windows[] | select(.appId == "" and .title == "") | "ws 
 ipc workspace.focus '{"id":"6"}' >/dev/null; sleep 1.2; shot 64-notification
 drawn | jq -c '[.[] | select(.app == "" and .w < 400)]'
 
+step "Steam's toast by its rule: bare and pinned bottom right, the keyboard left where it was; Steam's own window tiles"
+open toastunder; echo "focus before: $(focus_app)"
+win steam --title notificationtoasts_3_desktop --size 360x120 >/dev/null; sleep 1.2
+row steam notificationtoasts_3_desktop; echo "focus after: $(focus_app)"
+win steam --title Steam --size 800x600 >/dev/null; sleep 1.2; row steam Steam
+for title in notificationtoasts_3_desktop Steam; do
+  id=$(ipc state.get | jq -r --arg t "$title" '.windows[] | select(.appId == "steam" and .title == $t) | .id')
+  ipc window.close "{\"id\":\"$id\"}" >/dev/null
+done
+ipc window.close "{\"id\":\"$(id_of toastunder)\"}" >/dev/null; sleep 0.8
+
 step "ten seconds in, the pointer shows"
 hand at 400 300; sleep 0.3; echo "hidden $(hidden)"; grim -c "$run/65-cursor-shown.png"
 echo "the pointer's picture against the first shot: $(px diff "$run/60-cursor-hidden.png" "$run/65-cursor-shown.png" 396 296 30 30)"

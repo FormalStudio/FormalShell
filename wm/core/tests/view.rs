@@ -2,7 +2,7 @@ mod common;
 
 use common::*;
 use formalwm_core::{
-    model::{Big, Options, Placement},
+    model::{Big, Options, Placement, low_latency},
     view::{Extras, state},
 };
 
@@ -140,4 +140,46 @@ fn the_chrome_says_the_border_the_gaps_are_measured_to() {
     });
     let chrome = state(&model, &Extras::default()).chrome;
     assert_eq!((chrome.border_size, chrome.gaps_out.left), (2, 8));
+}
+
+#[test]
+fn a_window_says_what_it_shows() {
+    let mut model = desk();
+    open(&mut model, "game");
+    open(&mut model, "term");
+    assert!(model.set_content("game", "game"));
+    assert!(!model.set_content("game", "game"));
+    let state = state(&model, &Extras::default());
+    let content = |id: &str| {
+        let window = state.windows.iter().find(|w| w.id == id).unwrap();
+        window.content.clone()
+    };
+    assert_eq!(
+        (content("game"), content("term")),
+        ("game".into(), "".into())
+    );
+}
+
+#[test]
+fn a_fullscreen_game_alone_paces_for_latency() {
+    let mut model = desk();
+    open(&mut model, "game");
+    open(&mut model, "film");
+    model.set_content("game", "game");
+    model.set_content("film", "video");
+    let pacing = |model: &formalwm_core::model::Model| low_latency(model.fullscreen_content("A"));
+    assert_eq!(model.fullscreen_content("A"), None);
+    assert!(!pacing(&model), "nothing fullscreen: throughput");
+    model.set_big("film", Some(Big::Fullscreen));
+    assert_eq!(model.fullscreen_content("A"), Some("video"));
+    assert!(!pacing(&model), "a fullscreen video: throughput");
+    model.set_big("film", None);
+    model.set_big("game", Some(Big::Fullscreen));
+    assert!(pacing(&model), "a fullscreen game: low latency");
+    model.set_content("game", "");
+    assert!(!pacing(&model), "the game no longer says it is one");
+    model.set_content("game", "game");
+    model.set_big("game", None);
+    assert!(!pacing(&model), "the game left fullscreen");
+    assert!(!low_latency(Some("")));
 }

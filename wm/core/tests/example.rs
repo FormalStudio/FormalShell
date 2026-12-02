@@ -22,7 +22,7 @@ fn the_shared_file_loads_on_its_own() {
     assert_eq!(settings.workspaces.len(), 9);
     assert!(settings.workspaces[0].ends_with("web"));
     assert_eq!(settings.binds.len(), 74);
-    assert_eq!(settings.rules.len(), 22);
+    assert_eq!(settings.rules.len(), 23);
     assert_eq!(settings.layers.len(), 11);
     assert_eq!(settings.opacity, 1.0);
     assert_eq!(settings.input.keyboard.layout.as_deref(), Some("es"));
@@ -104,6 +104,29 @@ fn the_rules_place_the_apps_they_name() {
         Some("game")
     );
     assert_eq!(sum("steam_app_730", "CS2", false).idle_pointer, Some(3.0));
+    // Steam's toasts rest as a notification, its main window as it is.
+    let toast = sum("steam", "notificationtoasts_12_desktop", false);
+    assert_eq!(
+        (
+            toast.float,
+            toast.pin,
+            toast.notification,
+            toast.frame,
+            toast.no_blur
+        ),
+        (Some(true), Some(true), Some(true), Some(false), Some(true))
+    );
+    let corner = toast.position.unwrap();
+    assert_eq!(corner.anchor, formalwm_core::rules::Anchor::BottomRight);
+    let main = sum("steam", "Steam", false);
+    assert_eq!(
+        (main.float, main.notification, main.pin),
+        (Some(false), None, None)
+    );
+    assert_eq!(
+        sum("steam", "notificationtoasts_desktop", false).notification,
+        None
+    );
     // `confine_pointer` on class `^(Minecraft.*)$`: the game, not its launcher.
     for game in ["Minecraft 1.21.4", "Minecraft* 1.20.1", "Minecraft"] {
         assert_eq!(sum(game, game, false).confine_pointer, Some(true), "{game}");

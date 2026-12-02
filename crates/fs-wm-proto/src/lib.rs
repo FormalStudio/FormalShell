@@ -220,6 +220,10 @@ pub struct Window {
     pub focused: bool,
     pub floating: bool,
     pub fullscreen: bool,
+    /// What it shows: `game`, `video` or `photo` from a rule or the client's
+    /// content type, empty where neither says.
+    #[serde(default)]
+    pub content: String,
     pub urgent: bool,
     /// Its column on the tape from 0, -1 when floating.
     pub column: i32,

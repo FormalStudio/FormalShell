@@ -2326,6 +2326,13 @@ fn the_g815s_three_displays() {
     let vrr = |session: &Session| {
         ["HDMI-A-1", "DP-3", "eDP-1"].map(|name| config(session, name).vrr.unwrap_or_default())
     };
+    // Low latency under a fullscreen game alone.
+    let pacing = |session: &Session| {
+        ["HDMI-A-1", "DP-3", "eDP-1"].map(|name| {
+            session.state.frame_pacing.pacing(name)
+                == shojiwm_rs::compositor::FramePacing::LowLatency
+        })
+    };
     let toggle = |session: &mut Session| {
         ask(|engine| {
             let id = engine.model.focused_window().cloned().ok_or("no focus")?;
@@ -2375,12 +2382,33 @@ fn the_g815s_three_displays() {
         [false, false, false],
         "a window that is no game"
     );
+    assert_eq!(
+        pacing(&session),
+        [false, false, false],
+        "no game, render-ahead"
+    );
     toggle(&mut session);
     session.open("steam_app_1");
+    let content = |app_id: &str| {
+        let state = state();
+        let window = state.windows.iter().find(|w| w.app_id == app_id).unwrap();
+        window.content.clone()
+    };
+    assert_eq!(
+        (content("steam_app_1"), content("panel")),
+        ("game".into(), "".into())
+    );
+    assert_eq!(
+        pacing(&session),
+        [false, false, false],
+        "a game, not fullscreen"
+    );
     toggle(&mut session);
     assert_eq!(vrr(&session), [false, false, true], "a game, by its rule");
+    assert_eq!(pacing(&session), [false, false, true], "a fullscreen game");
     toggle(&mut session);
     assert_eq!(vrr(&session), [false, false, false]);
+    assert_eq!(pacing(&session), [false, false, false]);
 
     // The lid takes the panel alone.
     session.state.lid_switch_toggled(true);

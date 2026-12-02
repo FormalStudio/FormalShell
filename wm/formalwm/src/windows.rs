@@ -226,10 +226,10 @@ pub fn setup(signals: Signals) {
                 enter(move |engine| engine.pip_noticed(window));
             }
         });
-        // `vrr` 3 follows what a fullscreen client says it shows.
+        // `vrr` 3, the pacing and the state follow what a client says it shows.
         scope.effect(move || {
             let _ = window.content_type().get();
-            enter(|engine| engine.sync_fullscreen());
+            enter(|engine| engine.sync_content());
         });
     });
     COMPOSITOR

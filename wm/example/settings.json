@@ -85,6 +85,8 @@
     // On its own workspace a switch away hides it whole: a fullscreen column that loses the focus
     // shrinks to its width, and Wine refits the game to whichever output that leaves it over.
     {"match": {"appId": "steam_proton"}, "workspace": 9, "content": "game", "idlePointer": 3, "confinePointer": true},
+    // Steam's desktop toasts, X11 windows titled after their slot.
+    {"match": {"appId": "steam", "title": "notificationtoasts_\\d+_desktop"}, "float": true, "notification": true},
     // YouTube Music, a Chromium app window named after its URL.
     {"match": {"appId": "chrome-music.youtube.com__-Default"}, "workspace": 8},
     // Minecraft locks the pointer with an X11 grab and a recentring warp.

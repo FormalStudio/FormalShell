@@ -277,6 +277,21 @@ pub fn look_of(theme: &proto::Theme) -> Look {
     }
 }
 
+/// What a window shows: the content its rule gives it, else the one its
+/// client declares.
+fn content_of(win: &Win) -> String {
+    if let Some(ruled) = &win.effect.content {
+        return ruled.clone();
+    }
+    match win.handle.content_type().get_untracked() {
+        Some(WindowContentType::Photo) => "photo",
+        Some(WindowContentType::Video) => "video",
+        Some(WindowContentType::Game) => "game",
+        None => "",
+    }
+    .to_owned()
+}
+
 fn z_of(layer: Layer, order: usize) -> i32 {
     let rank = match layer {
         Layer::Tile => 0,
@@ -298,7 +313,7 @@ impl Engine {
         self.overview
             .progress
             .set_outputs(self.model.outputs.iter().map(|o| o.geo.name.as_str()));
-        self.sync_fullscreen();
+        self.sync_content();
         self.focus();
         self.present();
         self.kick();
@@ -306,30 +321,27 @@ impl Engine {
         self.publish_workspaces();
     }
 
-    pub fn sync_fullscreen(&self) {
+    /// Takes each window's content into the model, which the state and
+    /// the outputs' VRR and pacing read.
+    pub fn sync_content(&mut self) {
+        let mut changed = false;
+        for (id, win) in &self.windows {
+            changed |= self.model.set_content(id, &content_of(win));
+        }
         crate::session::set_fullscreen(self.fullscreen());
+        if changed {
+            self.publish();
+        }
     }
 
-    /// By output, the content type of its fullscreen window: the one a rule
-    /// gives it, else the one its client declares.
+    /// By output, the content of its fullscreen window.
     fn fullscreen(&self) -> BTreeMap<String, String> {
-        let content = |id: &String| {
-            let win = self.windows.get(id)?;
-            let declared = || match win.handle.content_type().get_untracked() {
-                Some(WindowContentType::Photo) => "photo",
-                Some(WindowContentType::Video) => "video",
-                Some(WindowContentType::Game) => "game",
-                None => "",
-            };
-            let ruled = win.effect.content.clone();
-            Some(ruled.unwrap_or_else(|| declared().to_owned()))
-        };
         self.model
             .outputs
             .iter()
             .filter_map(|output| {
-                let id = self.model.fullscreen_on(&output.geo.name)?;
-                Some((output.geo.name.clone(), content(id)?))
+                let content = self.model.fullscreen_content(&output.geo.name)?;
+                Some((output.geo.name.clone(), content.to_owned()))
             })
             .collect()
     }

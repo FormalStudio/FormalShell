@@ -101,6 +101,7 @@ pub fn state(model: &Model, extras: &Extras) -> proto::State {
                 focused: window.id == focused_window,
                 floating: window.floating,
                 fullscreen: place.is_some_and(|place| place.layer == Layer::Fullscreen),
+                content: window.content.clone(),
                 urgent: window.urgent,
                 column: place.map_or(-1, |place| place.column),
                 row: place.map_or(-1, |place| place.row),

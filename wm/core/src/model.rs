@@ -199,6 +199,8 @@ pub struct WindowRec {
     /// Arrives without the keyboard, as a picture does.
     pub notification: bool,
     pub urgent: bool,
+    /// What it shows: `game`, `video` or `photo`, empty where nothing says.
+    pub content: String,
     /// The most the client will draw, 0 on an axis it leaves free.
     pub max_size: Option<(f64, f64)>,
 }
@@ -643,6 +645,7 @@ impl Model {
             pip,
             notification: placement.notification && floating,
             urgent: false,
+            content: String::new(),
             max_size: None,
         });
         if let Some(name) = overlay {
@@ -908,6 +911,17 @@ impl Model {
         }
     }
 
+    pub fn set_content(&mut self, id: &str, content: &str) -> bool {
+        let Some(window) = self.window_mut(id) else {
+            return false;
+        };
+        let changed = window.content != content;
+        if changed {
+            window.content = content.to_owned();
+        }
+        changed
+    }
+
     /// `floating` absent toggles. A window back in the tape opens a column
     /// right of the focus; one leaving it floats at the size it last had,
     /// around the middle of where it tiled, as Hyprland floats a tile.
@@ -1059,6 +1073,13 @@ impl Model {
             (column, Big::Fullscreen) => workspace.tape.columns[column].windows.first(),
             _ => None,
         }
+    }
+
+    /// The content of the window fullscreen on an output, empty when it
+    /// shows nothing a rule or its client names.
+    pub fn fullscreen_content(&self, output: &str) -> Option<&str> {
+        let id = self.fullscreen_on(output)?;
+        Some(self.window(id)?.content.as_str())
     }
 
     pub fn big_of(&self, id: &str) -> Option<Big> {
@@ -1915,4 +1936,11 @@ fn raise(windows: &mut Vec<WinId>, id: &str) {
         let window = windows.remove(index);
         windows.push(window);
     }
+}
+
+/// Whether an output renders each frame only once the last is on screen,
+/// rather than one ahead: under a fullscreen game, where the frame of
+/// latency render-ahead adds is felt and its smoothing is not.
+pub fn low_latency(fullscreen: Option<&str>) -> bool {
+    fullscreen == Some("game")
 }

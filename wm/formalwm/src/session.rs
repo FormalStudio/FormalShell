@@ -19,7 +19,9 @@ use formalwm_core::{
 use fs_wm_proto::{self as proto, event};
 use serde_json::json;
 use shojiwm_rs::{
-    compositor::{OutputHdr, OutputHdrMode, OutputMode, OutputPosition, OutputResolution},
+    compositor::{
+        FramePacing, OutputHdr, OutputHdrMode, OutputMode, OutputPosition, OutputResolution,
+    },
     prelude::*,
     runtime_input::{
         RuntimeInputAccelProfile, RuntimeInputClickMethod, RuntimeInputDeviceConfig,
@@ -53,8 +55,8 @@ thread_local! {
     /// The outputs `outputs.create` made and their size in pixels: the only
     /// ones `outputs.remove` takes and `outputs.set` resizes.
     static CREATED: RefCell<BTreeMap<String, (i32, i32)>> = const { RefCell::new(BTreeMap::new()) };
-    /// By output, the content type of the window fullscreen on it as of
-    /// the last turn, empty when its rule names none.
+    /// By output, the content of the window fullscreen on it as of the
+    /// last turn, empty when nothing names it.
     static FULLSCREEN: RefCell<BTreeMap<String, String>> = const { RefCell::new(BTreeMap::new()) };
     /// The ext-workspace model as of the last turn; its factory runs inside
     /// turns and cannot read the engine.
@@ -195,7 +197,8 @@ pub fn remove_output(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Each turn's fullscreen windows, which `vrr` 2 and 3 follow.
+/// Each turn's fullscreen windows, which `vrr` 2 and 3 and the pacing
+/// follow.
 pub fn set_fullscreen(now: BTreeMap<String, String>) {
     let changed = FULLSCREEN.with(|last| {
         let mut last = last.borrow_mut();
@@ -354,6 +357,18 @@ pub fn setup() {
                 (output.name.clone(), Some(config))
             })
             .collect()
+    });
+
+    // Read at the end of every turn, after the engine's `set_fullscreen`.
+    COMPOSITOR.rendering.frame_pacing_with(|output| {
+        let game = FULLSCREEN.with(|last| {
+            formalwm_core::model::low_latency(last.borrow().get(&output.name).map(String::as_str))
+        });
+        if game {
+            FramePacing::LowLatency
+        } else {
+            FramePacing::Throughput
+        }
     });
 
     COMPOSITOR.input.configure(|config, devices| {

@@ -1,14 +1,20 @@
 #!/bin/bash
 # What the other sessions leave out (FWM_HOST=host-misc.json, windows at
-# 0.8, vrr 2): variable refresh, the Caps Lock key as Escape, a window that
-# asks for the focus, the pointer left where it is, the blur behind a window
-# and its shadow.
+# 0.8, vrr 2): variable refresh and the pacing under a game, the Caps Lock
+# key as Escape, a window that asks for the focus, the pointer left where it
+# is, the blur behind a window and its shadow.
 set -u
 . "$(dirname "$0")/lib.sh"
 run=$SHOJI_RUN_DIR
 
 step "vrr 2: asked of the core only while a window is fullscreen; the rig's connector cannot do it, which the core says each time it is asked"
-vrr() { echo "$1: vrr $(ipc outputs.get | jq -c '.[0].vrr'), refused $(grep -c "not vrr_capable" "$SHOJI_RUN_LOG") times"; }
+# With it, the fullscreen window's content as published and the pacing the
+# core last logged: low latency under a fullscreen game alone.
+vrr() {
+  echo "$1: vrr $(ipc outputs.get | jq -c '.[0].vrr'), refused $(grep -c "not vrr_capable" "$SHOJI_RUN_LOG") times," \
+    "content $(ipc state.get | jq -c '[.windows[] | select(.fullscreen) | .content]')," \
+    "pacing $(sed 's/\x1b\[[0-9;]*m//g' "$SHOJI_RUN_LOG" | grep "frame pacing changed" | tail -1 | grep -o 'outputs=.*')"
+}
 full() { key Super+Shift+f 1; vrr "$1 fullscreen"; key Super+Shift+f 1; vrr "$1 back"; key Super+q 1; }
 open plain; vrr "a window"; full plain
 
