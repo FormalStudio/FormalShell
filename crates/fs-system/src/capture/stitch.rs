@@ -94,7 +94,7 @@ pub enum Step {
     Full(Limit),
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Stitcher {
     width: usize,
     frame_h: usize,
@@ -208,10 +208,22 @@ impl Stitcher {
             return Step::Full(Limit::Frames);
         }
         let tentative = !self.fixed;
-        if tentative && !self.find_fixed(f) {
+        let before = tentative.then(|| self.clone());
+        if tentative && !self.find_fixed(f, (usize::MAX, usize::MAX)) {
             return Step::Unchanged;
         }
-        let step = self.join(f);
+        let mut step = self.join(f);
+        // Columns the same where they stood that are also the same where the
+        // page moved them (a prefix every line of text starts with) are the
+        // page, not a sidebar: filled as one, they smear.
+        if let (Some(before), Step::Joined { offset, .. }) = (before, step) {
+            let sides = before.still_sides(f, (self.header, self.footer), (self.left, self.right), offset);
+            if sides != (self.left, self.right) {
+                *self = before;
+                self.find_fixed(f, sides);
+                step = self.join(f);
+            }
+        }
         if tentative && !matches!(step, Step::Joined { .. } | Step::Full(_)) {
             self.unfix();
         }
@@ -234,7 +246,7 @@ impl Stitcher {
     /// The header, the footer and the sidebars off the first frame that
     /// moved: rows and columns the same in it and the first frame. False
     /// when too little moved to call it a scroll.
-    fn find_fixed(&mut self, f: &Frame) -> bool {
+    fn find_fixed(&mut self, f: &Frame, most: (usize, usize)) -> bool {
         let (w, h) = (self.width, self.frame_h);
         let same = |y: usize| row_diff(f.row(y), self.row(y)) <= SAME;
         let top = (0..h).take_while(|&y| same(y)).count();
@@ -250,8 +262,8 @@ impl Stitcher {
             let sum: u64 = (top..h - bottom).map(|y| px_diff(&f.row(y)[x * 4..x * 4 + 4], &self.row(y)[x * 4..x * 4 + 4]) as u64).sum();
             sum as f64 / (band * 3) as f64 <= SAME
         };
-        let mut left = (0..w).take_while(|&x| column(x)).count();
-        let mut right = (0..w - left).take_while(|&k| column(w - 1 - k)).count();
+        let mut left = (0..w).take_while(|&x| column(x)).count().min(most.0);
+        let mut right = (0..w - left).take_while(|&k| column(w - 1 - k)).count().min(most.1);
         if w - left - right < (w / 4).max(32.min(w)) {
             left = 0;
             right = 0;
@@ -286,6 +298,23 @@ impl Stitcher {
         self.side = side;
         self.hashes = (0..band).map(|j| hash(self.body_row(j))).collect();
         true
+    }
+
+    /// Of the side columns found still, how many from each edge also fail
+    /// to match where the page's move took them, on the first frame against
+    /// `f` joined `offset` rows down it.
+    fn still_sides(&self, f: &Frame, (top, bottom): (usize, usize), (left, right): (usize, usize), offset: i64) -> (usize, usize) {
+        let band = self.frame_h - top - bottom;
+        let rows: Vec<(usize, usize)> = (0..band).filter_map(|i| usize::try_from(offset + i as i64).ok().filter(|&j| j < band).map(|j| (top + i, top + j))).collect();
+        let moves = |x: usize| {
+            if rows.len() < 8 {
+                return false;
+            }
+            let sum: u64 = rows.iter().map(|&(i, j)| px_diff(&f.row(i)[x * 4..x * 4 + 4], &self.row(j)[x * 4..x * 4 + 4]) as u64).sum();
+            sum as f64 / (rows.len() * 3) as f64 <= SAME
+        };
+        let w = self.width;
+        ((0..left).take_while(|&x| !moves(x)).count(), (0..right).take_while(|&k| !moves(w - 1 - k)).count())
     }
 
     fn cols<'a>(&self, row: &'a [u8]) -> &'a [u8] {
@@ -701,6 +730,28 @@ mod tests {
         let (pw, ph, px) = st.into_pixels();
         assert_eq!((pw, ph), (w, 690 + h));
         assert_eq!(px, rows_of(&pg, w, 0, ph));
+    }
+
+    #[test]
+    fn a_prefix_every_line_shares_is_not_a_sidebar() {
+        let (w, h) = (96, 160);
+        let mut pg = page(w, 1200, false);
+        for y in 0..1200 {
+            for x in 0..24 {
+                let ink = (3..9).contains(&(y % LINE)) && (x / 3) % 2 == 0;
+                pg[(y * w + x) * 4..][..4].copy_from_slice(&if ink { [230, 230, 230, 255] } else { [30, 30, 30, 255] });
+            }
+        }
+        let v = View::plain(w, h);
+        let mut st = Stitcher::new();
+        v.push(&mut st, &pg, 0);
+        for s in (LINE * 3..=LINE * 30).step_by(LINE * 3) {
+            let r = v.push(&mut st, &pg, s);
+            assert!(matches!(r, Step::Joined { .. }), "frame at {s}: {r:?}");
+        }
+        assert_eq!(st.fixed_columns(), (0, 0));
+        let (w, h, px) = st.into_pixels();
+        assert_eq!(px, rows_of(&pg, w, 0, h));
     }
 
     #[test]
