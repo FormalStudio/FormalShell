@@ -28,8 +28,10 @@
 #   the text the clipboard held before the shot;
 # - a held press dragged onto dev/droptarget.py's window, which takes the
 #   drop as `text/uri-list` and logs the shot's file URI, the card fading;
-# - a recording's thumbnail (photographed) with the preview frame drawn,
-#   its Make GIF row converting it and Play reaching the shimmed player;
+# - a recording of the still screen stopped clean (no kill, no error, the
+#   frame wf-recorder waits for coming from the shell's own stop), its
+#   thumbnail (photographed) with the preview frame drawn, its Make GIF row
+#   converting it and Play reaching the shimmed player;
 # - a second shot replacing the first, one layer with the new path;
 # - `screenshot thumbnail`'s words: `menu`, `dismiss`, an unknown one and
 #   one with no thumbnail up answering their error strings.
@@ -238,10 +240,7 @@ until_jq 15 "$d/record-active.json" '.active == true' call record status
 # Frames for the recording to hold.
 sleep 2
 call record stop > /dev/null 2>&1
-# At scale 1 the bar's dimmed indicator, the frame wf-recorder needs to see
-# its stop, has landed only once something renders the output; a grim is that.
-sleep 0.4
-"$grim_bin" "$d/record-stopping.png" > /dev/null 2>&1
+until_jq 8 "$d/record-stopped.json" '.active == false' call record status
 until_jq 40 "$d/recording.json" '.thumbnail.shown and .thumbnail.kind == "recording" and .thumbnail.mapped and (.thumbnail.swipe.x | length) < 0.5' call screenshot status
 "$grim_bin" "$d/recording.png" > /dev/null 2>&1
 oncard recording
@@ -371,6 +370,7 @@ leg_capture_thumb_assert() {
   expect_jq "$d/drag-gone.json" '.thumbnail.shown == false' "--capture-thumb: a finished drop left the card up"
 
   # The recording.
+  expect_jq "$d/record-stopped.json" '.active == false and .lastError == ""' "--capture-thumb: a recording of a still screen did not stop clean" .lastError
   expect_jq "$d/recording.json" '.thumbnail.picture and ([.thumbnail.menu.rows[].id] == ["play", "gif", "folder", "delete", "close"]) and (.thumbnail.path | endswith(".mp4") or endswith(".mkv") or endswith(".webm"))' \
     "--capture-thumb: the recording's thumbnail" .thumbnail
   expect_jq "$d/gif-status.json" '(.lastGifPath // "") | endswith(".gif")' "--capture-thumb: Make GIF made no GIF" .lastError

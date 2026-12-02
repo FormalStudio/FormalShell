@@ -224,10 +224,14 @@ pub fn stop(app: &mut App) -> Result<(), String> {
         return Err("not recording".into());
     }
     app.capture.rec.stopping = true;
-    // wf-recorder only reads its exit flag when a new frame arrives, and a
-    // screencopy frame arrives only on damage; a shell at rest damages
-    // nothing, so the indicator dims here and that redraw is the frame.
     sync_bar(app);
+    let r = &app.capture.rec;
+    let at = model::region_from_geometry(&r.pending_geometry).map(|g| (g.x, g.y));
+    let output = r.pending_output.clone();
+    let at = at.or_else(|| app.capture_screens().into_iter().find(|s| s.name == output).map(|s| (s.rect.x, s.rect.y)));
+    if let Some(at) = at {
+        app.kick_output(&output, at);
+    }
     let Some(pid) = app.capture.pid(app.capture.rec.recorder) else {
         // Not spawned yet: the Spawned event lands on a stopping run.
         return Ok(());
@@ -331,6 +335,7 @@ fn launch(app: &mut App, device: String) {
     } else {
         app.capture.rec.pending_output.clone()
     };
+    app.capture.rec.pending_output.clone_from(&output);
     let r = &app.capture.rec;
     let configured = settings::RECORDING_CODEC.get(&app.store.config).to_owned();
     let picked = configured.is_empty() && !r.codec.is_empty();
@@ -626,6 +631,7 @@ pub fn exit(app: &mut App, e: Exit) {
                 return;
             }
             app.capture.rec.recorder = None;
+            app.kick_drop();
             cleanup_webcam(app);
             if !e.started && !app.capture.rec.stopping {
                 fail(app, "wf-recorder not found (failed to start)".into());

@@ -37,6 +37,8 @@ pub(super) struct Head {
     pub backdrop: Option<Backdrop>,
     pub catcher: Option<PixelSurface>,
     pub clock: Option<super::desktop_clock::Clock>,
+    /// A recording's stop: one clear pixel inside the recorded box.
+    pub kick: Option<PixelSurface>,
 }
 
 /// A bar with the layer surface and frame zones it is drawn on.
@@ -154,6 +156,7 @@ pub(super) enum Part {
     Zone(usize),
     Catcher,
     Clock,
+    Kick,
 }
 
 impl App {
@@ -175,7 +178,7 @@ impl App {
             let lone = self.bars.lone.take();
             let first = lone.is_some();
             let bar = lone.unwrap_or_else(|| BarWindow::new(self.spare_bar()));
-            self.bars.heads.push(Head { output, bar, backdrop, catcher: None, clock: None });
+            self.bars.heads.push(Head { output, bar, backdrop, catcher: None, clock: None, kick: None });
             if first {
                 self.place_chrome();
             } else {
@@ -387,6 +390,9 @@ impl App {
             if h.clock.as_ref().is_some_and(|c| c.surface.layer.wl_surface() == surface) {
                 return Some((i, Part::Clock));
             }
+            if h.kick.as_ref().is_some_and(|c| c.layer.wl_surface() == surface) {
+                return Some((i, Part::Kick));
+            }
             if i == self.bars.live {
                 return None;
             }
@@ -451,7 +457,7 @@ impl App {
     pub(super) fn present_heads(&mut self, all: bool, now: Instant) {
         self.sync_catchers();
         let qh = self.qh.clone();
-        for c in self.bars.heads.iter_mut().filter_map(|h| h.catcher.as_mut()) {
+        for c in self.bars.heads.iter_mut().flat_map(|h| h.catcher.as_mut().into_iter().chain(h.kick.as_mut())) {
             c.present(0.0, false, &qh);
         }
         let mut moved = Vec::new();
@@ -701,6 +707,11 @@ impl App {
                 let Some(c) = &mut head.clock else { return };
                 c.surface.landed(now);
             }
+            Part::Kick => {
+                if let Some(k) = &mut head.kick {
+                    k.landed();
+                }
+            }
         }
     }
 
@@ -754,6 +765,11 @@ impl App {
                 }
                 self.sync_desktop_clocks();
             }
+            Part::Kick => {
+                if let Some(k) = &mut head.kick {
+                    k.configure(width.max(1), height.max(1));
+                }
+            }
         }
     }
 
@@ -771,6 +787,27 @@ impl App {
             Part::Bar | Part::Zone(_) => {}
             Part::Catcher => head.catcher = None,
             Part::Clock => head.clock = None,
+            Part::Kick => head.kick = None,
+        }
+    }
+
+    /// One clear pixel mapped at `at` (global, logical) on the output named
+    /// `output`. wf-recorder reads its exit flag only when a frame of the
+    /// output it records arrives, and a screencopy frame arrives only on
+    /// damage there; an output at rest has none, so a stop maps this.
+    pub(crate) fn kick_output(&mut self, output: &str, at: (f64, f64)) {
+        let Some(i) = self.bars.heads.iter().position(|h| self.output_name(&h.output) == output) else { return };
+        let origin = self.capture_screens().into_iter().find(|s| s.name == output).map_or((0.0, 0.0), |s| (s.rect.x, s.rect.y));
+        let o = self.bars.heads[i].output.clone();
+        let layer = self.overlay_on("formalshell:recorder-kick", Layer::Overlay, Anchor::TOP | Anchor::LEFT, (1, 1), -1, Some(&o));
+        layer.set_margin((at.1 - origin.1).max(0.0) as i32, 0, 0, (at.0 - origin.0).max(0.0) as i32);
+        layer.commit();
+        self.bars.heads[i].kick = Some(PixelSurface::new("recorder-kick", layer, 0.0, &self.pixels, &self.qh));
+    }
+
+    pub(crate) fn kick_drop(&mut self) {
+        for h in &mut self.bars.heads {
+            h.kick = None;
         }
     }
 }
