@@ -95,6 +95,7 @@ pub enum Surface<'a> {
     Toasts,
     HeadsetCard,
     CapturePicker,
+    CaptureThumb,
     Radio,
     Osd,
 }
@@ -117,6 +118,7 @@ impl Display for Surface<'_> {
             Surface::Toasts => "toasts",
             Surface::HeadsetCard => "headset card",
             Surface::CapturePicker => "capture picker",
+            Surface::CaptureThumb => "capture thumb",
             Surface::Radio => "radio",
             Surface::Osd => "osd",
         })

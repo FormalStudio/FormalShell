@@ -45,7 +45,7 @@ use vello_cpu::kurbo::{Affine, Rect};
 
 use crate::motion::{Animated, Curve, Kind};
 use crate::scene::{Bitmap, NodeId, Scene};
-use crate::scroll::{self, Travel, Velocity};
+use crate::scroll::{self, Travel};
 use crate::runtime::now_ms;
 use crate::store::Store;
 use crate::surface::Surface;
@@ -56,31 +56,6 @@ use crate::paint::rim::{self, Lit, Rim};
 use crate::ui::{self, El, Ink, Type, Ui, w};
 
 const MAX_PEEK_LEVELS: usize = 2;
-/// sonner's SWIPE_THRESHOLD: the travel past which a lift dismisses.
-const SWIPE_DISTANCE: f64 = 45.0;
-/// sonner's 0.11px/ms: a flick this fast dismisses however short it was.
-const SWIPE_SPEED: f64 = 110.0;
-
-/// A lift with the card `dx` off its place (the fingers' travel, not the
-/// drawn stretch) at `speed` px/s, both along x: whether it goes. `dir` is
-/// the stack's own edge, 1 right and -1 left.
-fn swipe_dismisses(dx: f64, speed: f64, dir: f64) -> bool {
-    dx * dir >= SWIPE_DISTANCE || speed * dir > SWIPE_SPEED
-}
-
-/// The drawn offset for `pull` px of finger travel: one for one toward the
-/// stack's edge, the rubber band against it.
-fn swipe_shown(pull: f64, dir: f64, width: f64) -> f64 {
-    if pull * dir >= 0.0 { pull } else { scroll::rubber(pull, width) }
-}
-
-/// The swipe under way: the card it took at its first frame and the
-/// fingers' travel since, in card pixels.
-struct Swipe {
-    key: String,
-    pull: f64,
-    velocity: Velocity,
-}
 
 /// How often the relative times ("2m ago") recompute, off their own clock.
 pub const REL_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
@@ -237,7 +212,8 @@ pub struct Toasts {
     pub rel_at: Instant,
     /// The last draw ran with a clock still running.
     pub was_animating: bool,
-    swipe: Option<Swipe>,
+    /// The swipe under way and the card it took at its first frame.
+    swipe: Option<(String, scroll::Swipe)>,
     /// The stack hangs off the right edge.
     right: bool,
     /// The side and width the layer was made with.
@@ -733,29 +709,25 @@ impl Toasts {
         };
         if self.swipe.is_none() {
             let Some((key, _)) = self.hit(x, y) else { return (false, Act::None) };
-            // Fingers back on a card mid spring take it from where it is.
             let at = self.slots.get(&key).map_or(0.0, |s| s.dx.value(now));
-            let pull = if at * dir > 0.0 { at } else { 0.0 };
-            self.swipe = Some(Swipe { key, pull, velocity: Velocity::default() });
+            self.swipe = Some((key, scroll::Swipe::from(at, dir)));
         }
-        let Some(sw) = &mut self.swipe else { return (false, Act::None) };
-        let Some(slot) = self.slots.get_mut(&sw.key).filter(|s| !s.departing) else {
+        let Some((key, sw)) = &mut self.swipe else { return (false, Act::None) };
+        let Some(slot) = self.slots.get_mut(key.as_str()).filter(|s| !s.departing) else {
             self.swipe = None;
             return (false, Act::None);
         };
-        // The card follows a scroll area's content under the same values.
-        sw.pull -= px;
-        sw.velocity.push(time, -px);
-        slot.dx.jump(swipe_shown(sw.pull, dir, slot.width.value(now)));
+        sw.push(px, time);
+        slot.dx.jump(sw.shown(dir, slot.width.value(now)));
         (true, Act::None)
     }
 
     fn lift(&mut self, time: u32, dir: f64, ms: f64, now: Instant) -> (bool, Act) {
-        let Some(sw) = self.swipe.take() else { return (false, Act::None) };
-        let Some(slot) = self.slots.get_mut(&sw.key).filter(|s| !s.departing) else { return (false, Act::None) };
-        if swipe_dismisses(sw.pull, sw.velocity.at_lift(time), dir) {
+        let Some((key, sw)) = self.swipe.take() else { return (false, Act::None) };
+        let Some(slot) = self.slots.get_mut(&key).filter(|s| !s.departing) else { return (false, Act::None) };
+        if sw.goes(time, dir) {
             slot.dx.set(now, dir * slot.width.value(now), ms);
-            if let Some(source) = sw.key.strip_prefix(ACTIVITY) {
+            if let Some(source) = key.strip_prefix(ACTIVITY) {
                 return (true, Act::Activity(Verb::Dismiss, source.to_owned()));
             }
             return (true, Act::Dismiss(slot.members.clone()));
@@ -828,27 +800,6 @@ mod tests {
             let inner = column - inset - theme.space.screen_padding - card;
             assert!(inner >= scroll::rubber(-1e9, card).abs() + cast, "{inner}px past the card's inner edge");
         }
-    }
-
-    #[test]
-    fn a_lift_dismisses_past_the_threshold_or_on_a_flick_toward_the_edge() {
-        for dir in [1.0, -1.0] {
-            assert!(swipe_dismisses(45.0 * dir, 0.0, dir));
-            assert!(!swipe_dismisses(44.0 * dir, 0.0, dir));
-            assert!(swipe_dismisses(10.0 * dir, 111.0 * dir, dir));
-            assert!(!swipe_dismisses(10.0 * dir, 100.0 * dir, dir));
-            // The wrong way never goes, however far or fast.
-            assert!(!swipe_dismisses(-200.0 * dir, -900.0 * dir, dir));
-        }
-    }
-
-    #[test]
-    fn the_card_follows_toward_its_edge_and_resists_the_other_way() {
-        assert_eq!(swipe_shown(60.0, 1.0, 360.0), 60.0);
-        assert_eq!(swipe_shown(-60.0, -1.0, 360.0), -60.0);
-        let back = swipe_shown(-60.0, 1.0, 360.0);
-        assert!(back < 0.0 && back > -40.0, "{back}");
-        assert!(swipe_shown(-600.0, 1.0, 360.0) > -40.0);
     }
 
     #[test]

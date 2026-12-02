@@ -36,6 +36,8 @@ pub enum Job {
     Player,
     Palette,
     Gif,
+    /// A shot or a recording handed to `xdg-open`.
+    Open,
     Quiet,
 }
 
@@ -63,6 +65,9 @@ pub enum Event {
     Cropped { generation: u64, result: Result<String, String> },
     /// A notification's picture, loaded off the UI thread.
     Image { id: fs_types::NotificationId, raw: Option<crate::services::icons::Raw> },
+    /// A capture's thumbnail picture, fitted off the UI thread: the picture
+    /// and its logical size, none when the file could not be read.
+    Thumb { generation: u64, picture: Option<(crate::scene::Bitmap, (i32, i32))> },
 }
 
 /// What one of the family's notification actions does once picked.
@@ -210,6 +215,32 @@ pub fn crop(ctx: &Ctx, generation: u64, crop: Crop) {
     ctx.spawn(async move {
         let result = job.await.unwrap_or_else(|| Err("the crop did not run".into()));
         publisher.publish(Diff::Capture(Event::Cropped { generation, result }));
+    });
+}
+
+/// A capture's picture fitted into `fit` logical pixels on the pool, never
+/// enlarged, at `scale` device pixels to the logical one, landing as
+/// [`Event::Thumb`]. `remove` deletes the file once read (a recording's
+/// preview frame).
+pub fn thumb(ctx: &Ctx, generation: u64, path: String, scale: f64, fit: (f64, f64), remove: bool) {
+    let job = ctx.pool().run(move || {
+        let img = image::open(&path).ok();
+        if remove {
+            let _ = std::fs::remove_file(&path);
+        }
+        let img = img?;
+        let (lw, lh) = (f64::from(img.width()) / scale, f64::from(img.height()) / scale);
+        let k = (fit.0 / lw).min(fit.1 / lh).min(1.0);
+        let size = ((lw * k).round().max(1.0) as i32, (lh * k).round().max(1.0) as i32);
+        let (pw, ph) = ((f64::from(size.0) * scale).round().max(1.0) as u32, (f64::from(size.1) * scale).round().max(1.0) as u32);
+        let fitted = if (pw, ph) == (img.width(), img.height()) { img.into_rgba8() } else { img.resize_exact(pw, ph, image::imageops::FilterType::Lanczos3).into_rgba8() };
+        let bitmap = crate::scene::Bitmap::from_rgba(u16::try_from(pw).ok()?, u16::try_from(ph).ok()?, fitted.into_raw());
+        Some((bitmap, size))
+    });
+    let publisher = ctx.publisher().clone();
+    ctx.spawn(async move {
+        let picture = job.await.flatten();
+        publisher.publish(Diff::Capture(Event::Thumb { generation, picture }));
     });
 }
 

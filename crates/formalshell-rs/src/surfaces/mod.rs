@@ -21,6 +21,7 @@ pub mod popup;
 pub mod sidebar;
 pub mod overview;
 pub mod switcher;
+pub mod thumb;
 pub mod tray_menu;
 pub mod toasts;
 pub mod tooltip;

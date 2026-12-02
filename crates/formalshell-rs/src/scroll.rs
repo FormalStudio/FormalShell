@@ -259,6 +259,59 @@ impl Velocity {
     }
 }
 
+/// sonner's SWIPE_THRESHOLD: the travel past which a lift sends a card off.
+pub const SWIPE_DISTANCE: f64 = 45.0;
+/// sonner's 0.11px/ms: a flick this fast sends it off however short it was.
+pub const SWIPE_SPEED: f64 = 110.0;
+
+/// A lift with the card `dx` off its place (the fingers' travel, not the
+/// drawn stretch) at `speed` px/s along the swipe's axis: whether it goes.
+/// `dir` is the way it goes, 1 or -1 along that axis.
+pub fn swipe_goes(dx: f64, speed: f64, dir: f64) -> bool {
+    dx * dir >= SWIPE_DISTANCE || speed * dir > SWIPE_SPEED
+}
+
+/// The drawn offset for `pull` px of finger travel: one for one toward
+/// `dir`, the rubber band against it over a card `extent` long.
+pub fn swipe_shown(pull: f64, dir: f64, extent: f64) -> f64 {
+    if pull * dir >= 0.0 { pull } else { rubber(pull, extent) }
+}
+
+/// A card carried along one axis by two fingers, sonner's swipe: toward
+/// its way out it follows the fingers, the other way it pulls against the
+/// rubber band, and the lift either sends it on or springs it back. The
+/// card follows a scroll area's content, so a finger's travel moves it the
+/// other way from the axis value.
+#[derive(Default)]
+pub struct Swipe {
+    pull: f64,
+    velocity: Velocity,
+}
+
+impl Swipe {
+    /// Fingers back on a card mid spring take it from `at`, where it is,
+    /// when that is on its way out.
+    pub fn from(at: f64, dir: f64) -> Self {
+        Self { pull: if at * dir > 0.0 { at } else { 0.0 }, velocity: Velocity::default() }
+    }
+
+    /// One frame of `px` content pixels at event `time`.
+    pub fn push(&mut self, px: f64, time: u32) {
+        self.pull -= px;
+        self.velocity.push(time, -px);
+    }
+
+    /// Where the card is drawn for a card `extent` long going `dir`.
+    pub fn shown(&self, dir: f64, extent: f64) -> f64 {
+        swipe_shown(self.pull, dir, extent)
+    }
+
+    /// Whether a lift at `time` sends it on.
+    pub fn goes(&self, time: u32, dir: f64) -> bool {
+        swipe_goes(self.pull, self.velocity.at_lift(time), dir)
+    }
+}
+
 /// A touchpad gesture over a scroll area: the stretch it pulls past either
 /// end while the fingers are down, springing back on the spatial clock
 /// once they lift, and the coast a flick carries on with after the lift.
@@ -442,6 +495,30 @@ impl Touchpad {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lift_sends_a_card_off_past_the_threshold_or_on_a_flick_its_way() {
+        for dir in [1.0, -1.0] {
+            assert!(swipe_goes(45.0 * dir, 0.0, dir));
+            assert!(!swipe_goes(44.0 * dir, 0.0, dir));
+            assert!(swipe_goes(10.0 * dir, 111.0 * dir, dir));
+            assert!(!swipe_goes(10.0 * dir, 100.0 * dir, dir));
+            // The wrong way never goes, however far or fast.
+            assert!(!swipe_goes(-200.0 * dir, -900.0 * dir, dir));
+        }
+    }
+
+    #[test]
+    fn a_swiped_card_follows_its_way_out_and_resists_the_other() {
+        assert_eq!(swipe_shown(60.0, 1.0, 360.0), 60.0);
+        assert_eq!(swipe_shown(-60.0, -1.0, 360.0), -60.0);
+        let back = swipe_shown(-60.0, 1.0, 360.0);
+        assert!(back < 0.0 && back > -40.0, "{back}");
+        assert!(swipe_shown(-600.0, 1.0, 360.0) > -40.0);
+        let mut s = Swipe::from(-5.0, 1.0);
+        s.push(-30.0, 1000);
+        assert_eq!(s.pull, 30.0);
+    }
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)

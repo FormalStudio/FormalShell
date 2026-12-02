@@ -8,7 +8,8 @@
 # lastError with no file written. Then the full capture in the same
 # session: `screenshot full` replies at once with the destination path
 # while the grim/wl-copy pipeline it starts runs on, and wl-paste's own
-# type list is what proves the copy half landed.
+# type list is what proves the copy half landed. The shot raises its
+# thumbnail rather than a toast (--capture-thumb drives it).
 #
 # No screenshot.directory in the settings fixture on purpose: the capture
 # landing under the isolated HOME's Pictures/Screenshots is what proves the
@@ -28,6 +29,7 @@ screenshot_cancel_reply_path="$shot_dir/screenshot-cancel-reply.txt"
 screenshot_cancelled_status_path="$shot_dir/screenshot-cancelled-status.json"
 screenshot_layers_before_path="$shot_dir/screenshot-layers-open.json"
 screenshot_layers_after_path="$shot_dir/screenshot-layers-cancelled.json"
+screenshot_thumb_path="$shot_dir/screenshot-thumb.json"
 
 leg_screenshot_timing() {
   leg_timing 45
@@ -54,6 +56,7 @@ for _ in \$(seq 1 20); do
   sleep 0.5
 done
 "$wl_paste_bin" --list-types > "$screenshot_types_path" 2>&1
+until_jq 10 "$screenshot_thumb_path" '.thumbnail.shown and .thumbnail.path == .lastPath' call screenshot status
 EOF
   wm_exec_once "bash $script"
 }
@@ -113,4 +116,5 @@ leg_screenshot_assert() {
   else
     fail "wl-paste --list-types did not offer image/png after the capture: $(cat "$screenshot_types_path" 2>/dev/null)"
   fi
+  expect_jq "$screenshot_thumb_path" '.thumbnail.shown and .thumbnail.kind == "shot"' "the shot raised no thumbnail" .thumbnail
 }

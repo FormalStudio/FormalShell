@@ -470,6 +470,24 @@ committed outputs as JSON, which `dev/remote.sh`, `dev/vm.sh` and
   click recording the output, and R in the overlay opened again stopping
   it. The overlay, its tooltip, the open menu, the countdown, the held
   region and Record on are photographed; ride `--light` for the light ones.
+- `capture_thumb.sh` `--capture-thumb`: the thumbnail a shot leaves
+  (the capture spec's §4) under a real pointer, read off `screenshot
+  status`'s `thumbnail` with `screenshot.thumbnailSeconds` at 3 over a flat
+  blue wallpaper: one `formalshell:capture-thumb` overlay layer, the card
+  at most 240 by 160 a `screenPadding` off the right and bottom edges and
+  no toast; a burst at a tenth speed with the card part way in from the
+  right; the timeout with the pointer away and the card held past it under
+  the pointer; a click reaching a PATH-shimmed `xdg-open` with the path; a
+  right click's menu and each row clicked (Edit, Copy putting image/png
+  back on the clipboard, Show in folder, Delete taking the file, Close
+  keeping it); two fingers right springing back at 22px and closing at 67,
+  a sideways wheel notch closing it, two fingers down deleting the file and
+  putting back the text the clipboard held before the shot; a held press
+  dragged onto `dev/droptarget.py`'s window, which logs the shot's file URI
+  off a real `text/uri-list` drop; a recording's card with its Make GIF and
+  Play rows; a second shot replacing the first; and `screenshot thumbnail`'s
+  error strings. The card at rest, mid-slide, the menu, mid-swipe both ways
+  and the recording photographed; ride `--light` for the light ones.
 - `card_corner.sh` `--card-corner`: a card's 1px rim at scale 1.25 (g815's
   panel), `layout: sidebar` on a headless second output made at 1.25 over
   a flat light wallpaper, whose cards' right edge lands on a part pixel,

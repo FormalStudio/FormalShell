@@ -42,6 +42,7 @@ pub mod overview;
 mod owner;
 mod pacing;
 pub mod switcher;
+mod thumb;
 mod toasts;
 mod tray_menu;
 mod veil;
@@ -189,6 +190,8 @@ enum Target {
     Scrim,
     Osd,
     Headset,
+    /// The capture thumbnail's card.
+    Thumb,
     Profiles,
     Dock,
     /// The strip the pointer rests on to bring the dock out.
@@ -254,6 +257,7 @@ pub struct App {
     plugin_overlay: Option<plugin_overlay::Window>,
     osd: osd::Osd,
     headset: headset::Headset,
+    thumb: thumb::Thumb,
     /// The power profile pill beside the Settings tiles (`profiles.rs`).
     profiles: Option<profiles::Pill>,
     dock: dock::Dock,
@@ -379,6 +383,7 @@ impl App {
             plugin_overlay: None,
             osd: osd::Osd::default(),
             headset: headset::Headset::default(),
+            thumb: thumb::Thumb::bind(globals, qh),
             profiles: None,
             dock: dock::Dock::default(),
             thumbnails: capture::Capture::bind(globals, qh),

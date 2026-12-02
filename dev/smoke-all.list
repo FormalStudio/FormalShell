@@ -44,6 +44,8 @@
 --overview
 --capture
 --capture --light
+--capture-thumb
+--capture-thumb --light
 --center
 --chevron
 --chevron-quiet

@@ -11,7 +11,7 @@ use fs_theme::palette::ColorRole;
 use fs_types::WindowId;
 use serde_json::json;
 
-use super::{App, notify, notify_with, now, runtime_dir, slurp_run, spawn, SLURP_REGION};
+use super::{App, Kind, Request, notify, notify_with, now, runtime_dir, slurp_run, spawn, SLURP_REGION};
 use crate::services::capture::{Act, Exit, Job, Run, or_code};
 use crate::services::compositor::{self, Command};
 use crate::services::recording;
@@ -28,6 +28,9 @@ pub struct Rec {
     pub last_gif_path: String,
     pub last_error: String,
     pub finalizing: bool,
+    /// The output the last recording was made on, which its thumbnail
+    /// floats over.
+    last_output: String,
     started: Option<Instant>,
     pending_path: String,
     pending_geometry: String,
@@ -633,7 +636,7 @@ pub fn exit(app: &mut App, e: Exit) {
             let r = &mut app.capture.rec;
             let saved = std::mem::take(&mut r.pending_path);
             r.pending_geometry.clear();
-            r.pending_output.clear();
+            r.last_output = std::mem::take(&mut r.pending_output);
             let was_stopping = std::mem::take(&mut r.stopping);
             if std::mem::take(&mut r.killed) {
                 r.last_path = saved.clone();
@@ -727,6 +730,16 @@ pub fn exit(app: &mut App, e: Exit) {
             app.capture.rec.preview = None;
             let path = e.tag.clone();
             let preview = model::preview_frame_path(&path);
+            if settings::SCREENSHOT_THUMBNAIL.get(&app.store.config) {
+                let mut output = std::mem::take(&mut app.capture.rec.last_output);
+                if output.is_empty() {
+                    output.clone_from(&app.store.compositor.snapshot.focused_output_name);
+                }
+                let picture = if e.started && e.code == 0 { preview } else { String::new() };
+                let request = Request { path, kind: Kind::Recording, output, picture, remove_picture: true, transient: false, restore: false };
+                app.thumb_request(request);
+                return;
+            }
             let image = if e.started && e.code == 0 { preview.as_str() } else { "" };
             let actions = vec![("default", "PLAY", Act::Play(path.clone())), ("gif", "GIF", Act::Gif(path.clone()))];
             notify_with(app, "RECORDING SAVED", &path, actions, image);

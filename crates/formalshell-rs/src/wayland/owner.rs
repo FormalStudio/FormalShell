@@ -92,6 +92,7 @@ pub(super) static LIFECYCLE: &[&dyn Owner] = &[
     &Toasts,
     &Osd,
     &Headset,
+    &Thumb,
     &Profiles,
     &Dock,
     &JoinPreview,
@@ -133,6 +134,7 @@ pub(super) static INPUT: &[&dyn Owner] = &[
     &Overview,
     &Bar,
     &Headset,
+    &Thumb,
     &Cards,
     &Toasts,
 ];
@@ -1223,6 +1225,47 @@ impl Owner for Headset {
 
     fn counts(&self, app: &App, out: &mut Vec<String>) {
         out.extend(app.headset.card.as_ref().map(|c| c.popup.win.surface.report()));
+    }
+}
+
+/// The capture thumbnail.
+struct Thumb;
+
+impl Owner for Thumb {
+    fn owns(&self, app: &App, surface: &WlSurface) -> Option<Target> {
+        app.thumb_owns(surface).then_some(Target::Thumb)
+    }
+
+    fn pointer(&self, app: &mut App, e: &PointerEvent, target: Option<Target>) -> Pointer {
+        if app.thumb_pointer(e, target) { Pointer::Taken } else { Pointer::Pass }
+    }
+
+    fn configure(&self, app: &mut App, _: &WlSurface, _: (i32, i32)) {
+        app.thumb_configure();
+    }
+
+    fn frame(&self, app: &mut App, _: &WlSurface, now: Instant) {
+        app.thumb_frame(now);
+    }
+
+    fn closed(&self, app: &mut App, _: &WlSurface) {
+        app.thumb_closed();
+    }
+
+    fn present(&self, app: &mut App, now: Instant) {
+        app.thumb_present(now);
+    }
+
+    fn wake(&self, app: &App, _: Instant) -> Option<Instant> {
+        app.thumb.wake()
+    }
+
+    fn rescaled(&self, app: &mut App) {
+        app.thumb_rescaled();
+    }
+
+    fn counts(&self, app: &App, out: &mut Vec<String>) {
+        app.thumb_counts(out);
     }
 }
 

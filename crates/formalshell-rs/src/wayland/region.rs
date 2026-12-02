@@ -79,7 +79,7 @@ impl App {
     }
 
     /// [`App::capture_screens`] beside the output each one is.
-    fn screen_outputs(&self) -> Vec<(smithay_client_toolkit::reexports::client::protocol::wl_output::WlOutput, Screen)> {
+    pub(super) fn screen_outputs(&self) -> Vec<(smithay_client_toolkit::reexports::client::protocol::wl_output::WlOutput, Screen)> {
         self.outputs
             .outputs()
             .filter_map(|o| {

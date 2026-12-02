@@ -1,6 +1,6 @@
 //! `screenshot`: the capture overlay opened, with or without Annotate,
 //! the focused output at once, the overlay's keys and toolbar driven
-//! headless, cancel, and the status.
+//! headless, cancel, the status, and the thumbnail's actions.
 
 use super::registry::{Function, Json, Reply, Target, Type, Value, ok};
 use crate::surfaces::capture::picker::Scope;
@@ -36,6 +36,11 @@ fn cancel(app: &mut App, _: &[Value]) -> Reply {
     ok()
 }
 
+fn thumbnail(app: &mut App, a: &[Value]) -> Reply {
+    app.thumb_act(a[0].str())?;
+    ok()
+}
+
 fn status(app: &mut App, _: &[Value]) -> Reply {
     Ok(cap::status(app))
 }
@@ -52,6 +57,7 @@ pub fn target() -> Target<App> {
             Function { name: "tool", params: &[("name", Type::String)], ret: Type::String, call: tool },
             Function { name: "cancel", params: &[], ret: Type::String, call: cancel },
             Function { name: "status", params: &[], ret: Type::String, call: status },
+            Function { name: "thumbnail", params: &[("action", Type::String)], ret: Type::String, call: thumbnail },
         ],
     }
 }

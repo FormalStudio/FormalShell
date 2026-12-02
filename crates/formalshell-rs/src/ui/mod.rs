@@ -179,6 +179,8 @@ struct Kept {
 
 /// The most control heights a floating list shows before it scrolls.
 const FLOAT_ROWS: f64 = 8.0;
+/// The narrowest a floating list is, in control heights.
+const FLOAT_MIN: f64 = 4.0;
 
 /// Everything that persists for one surface between draws.
 pub struct Ui {
@@ -661,12 +663,13 @@ impl Cx<'_> {
             let pad = s.xxs;
             let card = self.theme.box_style(Role::Popover, None);
             let area = room.unwrap_or(bounds);
-            // Rows fill whatever they are given, so the list has no width of
-            // its own: the anchor's, never under a narrow popup's.
-            let w = anchor.width().max(s.popup_width_narrow).min(area.width());
+            // As wide as its rows' own content, never narrower than its
+            // anchor or `FLOAT_MIN`, and centred on the anchor.
+            let hug = draw::hug_width(self, &list) + pad * 2.0;
+            let w = hug.ceil().max(anchor.width()).max(s.control_height * FLOAT_MIN).min(area.width());
             let content = draw::measure(self, &list, w - pad * 2.0).1;
             let full = content + pad * 2.0;
-            let x = anchor.x0.min(area.x1 - w).max(area.x0);
+            let x = (anchor.x0 + (anchor.width() - w) / 2.0).min(area.x1 - w).max(area.x0);
             let below = anchor.y1 + s.xxs;
             let (y, h) = if room.is_some() {
                 let want = full.min(s.control_height * FLOAT_ROWS + pad * 2.0);

@@ -385,6 +385,8 @@
 {"argv":["call","screenshot","tool"],"live":true,"stdout":"Too few arguments provided (1 required but 0 were provided.)\nFunction definition: function tool(name: string): string\n","stderr":"","exit":0}
 {"argv":["call","screenshot","cancel"],"live":true,"stdout":"cancel\n","stderr":"","exit":0}
 {"argv":["call","screenshot","status"],"live":true,"stdout":"{}\n","stderr":"","exit":0}
+{"argv":["call","screenshot","thumbnail","dismiss"],"live":true,"stdout":"thumbnail dismiss\n","stderr":"","exit":0}
+{"argv":["call","screenshot","thumbnail"],"live":true,"stdout":"Too few arguments provided (1 required but 0 were provided.)\nFunction definition: function thumbnail(action: string): string\n","stderr":"","exit":0}
 {"argv":["show","screenshot"],"live":true,"stdout":"","stderr":"The following argument was not expected: screenshot\nRun with --help for more information.\n","exit":109}
 {"argv":["call","capture","text"],"live":true,"stdout":"ok\n","stderr":"","exit":0}
 {"argv":["call","capture","textAt","0,0 10x10"],"live":true,"stdout":"textAt 0,0 10x10\n","stderr":"","exit":0}

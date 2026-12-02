@@ -206,6 +206,7 @@ target screenshot
   function tool(name: string): string
   function cancel(): string
   function status(): string
+  function thumbnail(action: string): string
 target capture
   function text(): string
   function color(): string

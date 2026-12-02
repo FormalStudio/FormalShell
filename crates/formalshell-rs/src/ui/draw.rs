@@ -205,6 +205,33 @@ fn row_widths(cx: &mut Cx, children: &[El], inner: f64, gap: f64) -> Vec<f64> {
     out
 }
 
+/// The width `el` takes with nothing in it filling: what a floating list's
+/// rows need. A filling leaf (a rule, a paragraph) asks for none.
+pub(super) fn hug_width(cx: &mut Cx, el: &El) -> f64 {
+    let [ps, _, pe, _] = el.pad;
+    let own = match &el.kind {
+        Kind::Column { children, .. } => children.iter().map(|c| hug_width(cx, c)).fold(0.0, f64::max),
+        Kind::Row { gap, children } => {
+            let gaps = gap * children.len().saturating_sub(1) as f64;
+            children.iter().map(|c| if let Kind::Space { along } = c.kind { along } else { hug_width(cx, c) }).sum::<f64>() + gaps
+        }
+        Kind::Cell { state, child, .. } => hug_width(cx, child) + cell_pad(&cx.theme.space, state).0 * 2.0,
+        // An elided label fills its row, but its whole text is what it needs.
+        Kind::Text { text, font, .. } => f64::from(shape(cx, text, font).width),
+        _ => {
+            return match el.width {
+                Size::Fill => 0.0,
+                Size::Px(p) => p,
+                Size::Hug | Size::AtMost(_) => measure(cx, el, f64::from(u16::MAX)).0,
+            };
+        }
+    };
+    match el.width {
+        Size::Px(p) => p,
+        _ => own + ps + pe,
+    }
+}
+
 /// (width, height) at `avail` wide.
 pub fn measure(cx: &mut Cx, el: &El, avail: f64) -> (f64, f64) {
     let (w, h) = natural(cx, el, avail);

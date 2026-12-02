@@ -25,7 +25,9 @@ use crate::services::notifications::{Local, LocalAction, Op};
 use crate::services::state::{self, Field};
 use crate::settings;
 use crate::surfaces::capture::picker::{Cands, Entry, EntryKind, Menu, Picker, Scope, TIMERS, AUDIO, rect_json};
+use crate::surfaces::thumb::Kind;
 use crate::wayland::App;
+use crate::wayland::thumb::Request;
 
 /// What a grab reads off its selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +54,9 @@ pub struct Shot {
     pub last_cancelled: bool,
     pub grab: Option<u64>,
     pub watch: u64,
+    /// The output the shot in flight was taken on, which its thumbnail
+    /// floats over.
+    output: String,
     /// `annotate()` turned Annotate on for this run alone.
     forced_annotate: bool,
 }
@@ -215,6 +220,8 @@ fn begin(app: &mut App) -> Result<String, String> {
     if app.capture.shot.busy || app.capture.picker.countdown.is_some() {
         return Err("capture already in flight".into());
     }
+    // A thumbnail still up would be in the new picture.
+    app.thumb_drop();
     let path = shot_path(app);
     let s = &mut app.capture.shot;
     s.busy = true;
@@ -254,6 +261,7 @@ pub fn full(app: &mut App) -> Result<String, String> {
         app.capture.shot.busy = false;
         return Err("no focused output".into());
     };
+    app.capture.shot.output = c.focused_output_rect().map(|o| o.label.clone()).unwrap_or_default();
     let pointer = prefs(app).pointer;
     live(app, r, pointer);
     Ok(path)
@@ -265,11 +273,14 @@ fn live(app: &mut App, r: Rect, pointer: bool) {
     app.capture.shot.watch += 1;
     let mut script = format!(r#"mkdir -p "$(dirname "$FS_SHOT_PATH")" && grim {}-g "$FS_SHOT_GEOM" "$FS_SHOT_PATH""#, if pointer { "-c " } else { "" });
     if settings::SCREENSHOT_CLIPBOARD.get(&app.store.config) {
-        script.push_str(r#" && wl-copy --type image/png < "$FS_SHOT_PATH""#);
+        script.push_str(&format!(" && {{ {SNAPSHOT}; }} && wl-copy --type image/png < \"$FS_SHOT_PATH\""));
     }
     let g = app.capture.generation();
     app.capture.shot.grab = Some(g);
-    let run = Run::sh(Job::ShotGrab, g, &script).env("FS_SHOT_PATH", app.capture.shot.pending_path.clone()).env("FS_SHOT_GEOM", geometry(r));
+    let run = Run::sh(Job::ShotGrab, g, &script)
+        .env("FS_SHOT_PATH", app.capture.shot.pending_path.clone())
+        .env("FS_SHOT_GEOM", geometry(r))
+        .env("FS_CLIP_SAVE", clip_save());
     spawn(app, run);
 }
 
@@ -320,6 +331,7 @@ fn finish(app: &mut App, r: Rect, kind: EntryKind) {
     app.capture.shot.watch += 1;
     let c = cands(app);
     let output = c.output_name_for(r);
+    app.capture.shot.output = output.clone();
     let p = &app.capture.picker;
     let (timer, record, live_now) = (p.prefs.timer, p.record, p.prefs.pointer != p.frozen_pointer);
     if timer > 0 {
@@ -429,7 +441,8 @@ fn cropped(app: &mut App, generation: u64, result: Result<String, String>) {
     }
     let g = app.capture.generation();
     app.capture.shot.grab = Some(g);
-    spawn(app, Run::sh(Job::ShotGrab, g, r#"wl-copy --type image/png < "$FS_SHOT_PATH""#).env("FS_SHOT_PATH", path));
+    let script = format!("{SNAPSHOT}; wl-copy --type image/png < \"$FS_SHOT_PATH\"");
+    spawn(app, Run::sh(Job::ShotGrab, g, &script).env("FS_SHOT_PATH", path).env("FS_CLIP_SAVE", clip_save()));
 }
 
 /// The output step every shot ends in.
@@ -440,6 +453,11 @@ fn shot_saved(app: &mut App) {
     s.last_path = std::mem::take(&mut s.pending_path);
     let path = s.last_path.clone();
     let (save, copy) = (settings::SCREENSHOT_SAVE.get(&app.store.config), settings::SCREENSHOT_CLIPBOARD.get(&app.store.config));
+    if settings::SCREENSHOT_THUMBNAIL.get(&app.store.config) {
+        let output = std::mem::take(&mut app.capture.shot.output);
+        app.thumb_request(Request { picture: path.clone(), path, kind: Kind::Shot, output, remove_picture: false, transient: !save, restore: copy });
+        return;
+    }
     let (summary, body) = match (save, copy) {
         (true, _) => ("SCREENSHOT SAVED", path.as_str()),
         (false, true) => ("SCREENSHOT COPIED", "on the clipboard"),
@@ -696,7 +714,86 @@ pub fn status(app: &App) -> Value {
             "directory": settings::screenshot_dir(cfg),
         },
         "overlay": overlay,
+        "thumbnail": app.thumb_status(),
     })
+}
+
+// thumbnail
+
+/// What the clipboard held before a shot's copy: its first offered type's
+/// bytes, beside that type's name, skipped when empty or past 16 MiB.
+const SNAPSHOT: &str = r#"mkdir -p "$(dirname "$FS_CLIP_SAVE")"; rm -f "$FS_CLIP_SAVE" "$FS_CLIP_SAVE.type"; t=$(timeout 2 wl-paste --list-types 2>/dev/null | head -n 1); if [ -n "$t" ] && timeout 2 wl-paste --no-newline --type "$t" > "$FS_CLIP_SAVE" 2>/dev/null && [ -s "$FS_CLIP_SAVE" ] && [ "$(wc -c < "$FS_CLIP_SAVE")" -le 16777216 ]; then printf '%s' "$t" > "$FS_CLIP_SAVE.type"; else rm -f "$FS_CLIP_SAVE"; fi"#;
+
+fn clip_save() -> String {
+    format!("{}/formalshell/clip-before", runtime_dir())
+}
+
+/// A path as a `file://` URI, every byte outside RFC 3986's unreserved
+/// set and `/` percent-encoded.
+pub fn file_uri(path: &str) -> String {
+    let mut uri = String::from("file://");
+    for b in path.bytes() {
+        if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
+            uri.push(b as char);
+        } else {
+            uri.push_str(&format!("%{b:02X}"));
+        }
+    }
+    uri
+}
+
+/// A thumbnail's click: the shot in the viewer `xdg-open` picks, a
+/// recording in `recording.player`.
+pub fn thumb_open(app: &mut App, path: &str, kind: Kind) {
+    if kind == Kind::Recording {
+        let _ = record::play(app, path);
+        return;
+    }
+    let g = app.capture.generation();
+    spawn(app, Run::new(Job::Open, g, vec!["xdg-open".into(), path.into()]));
+}
+
+/// The file's directory in the file manager `xdg-open` picks.
+pub fn thumb_folder(app: &mut App, path: &str) {
+    let dir = std::path::Path::new(path).parent().map_or_else(|| "/".to_owned(), |d| d.to_string_lossy().into_owned());
+    let g = app.capture.generation();
+    spawn(app, Run::new(Job::Open, g, vec!["xdg-open".into(), dir]));
+}
+
+/// A shot's picture onto the clipboard again, a recording as its file.
+pub fn thumb_copy(app: &mut App, path: &str, kind: Kind) {
+    let g = app.capture.generation();
+    let run = match kind {
+        Kind::Shot => Run::sh(Job::Quiet, g, r#"wl-copy --type image/png < "$FS_THUMB_PATH""#).env("FS_THUMB_PATH", path),
+        Kind::Recording => Run::sh(Job::Quiet, g, r#"printf '%s\r\n' "$FS_THUMB_URI" | wl-copy --type text/uri-list"#).env("FS_THUMB_URI", file_uri(path)),
+    };
+    spawn(app, run);
+}
+
+/// The file gone, and with `restore` what the clipboard held before the
+/// shot put back.
+pub fn thumb_delete(app: &mut App, path: &str, restore: bool) {
+    let g = app.capture.generation();
+    let mut script = String::from(r#"rm -f "$FS_THUMB_PATH""#);
+    if restore {
+        script.push_str(r#"; if [ -f "$FS_CLIP_SAVE.type" ]; then wl-copy --type "$(cat "$FS_CLIP_SAVE.type")" < "$FS_CLIP_SAVE"; else wl-copy --clear; fi; rm -f "$FS_CLIP_SAVE" "$FS_CLIP_SAVE.type""#);
+    }
+    spawn(app, Run::sh(Job::Quiet, g, &script).env("FS_THUMB_PATH", path).env("FS_CLIP_SAVE", clip_save()));
+}
+
+/// A file a thumbnail held only while it was up.
+pub fn thumb_forget(app: &mut App, path: &str) {
+    let g = app.capture.generation();
+    spawn(app, Run::new(Job::Quiet, g, vec!["rm".into(), "-f".into(), path.into()]));
+}
+
+fn open_exit(app: &mut App, e: Exit) {
+    if e.started && e.code == 0 {
+        return;
+    }
+    let why = or_code(&e.stderr, format!("xdg-open exited {}", e.code));
+    eprintln!("ScreenshotIpc: open failed: {why}");
+    notify(app, "OPEN FAILED", &why);
 }
 
 // capture (text and colour)
@@ -924,6 +1021,7 @@ pub fn events(app: &mut App) {
                 }
             }
             Event::Cropped { generation, result } => cropped(app, generation, result),
+            Event::Thumb { generation, picture } => app.thumb_landed(generation, picture),
             Event::Frame { generation, output, frame } => {
                 if generation == app.capture.picker.generation && app.capture.picker.pending_freezes > 0 {
                     let why = if frame.is_none() { "the frame could not be decoded" } else { "" };
@@ -939,6 +1037,7 @@ pub fn events(app: &mut App) {
                     Job::ShotGrab => shot_exit(app, e),
                     Job::Freeze => freeze_exit(app, e),
                     Job::GrabSlurp | Job::Ocr | Job::Pick | Job::Copy => grab_exit(app, e),
+                    Job::Open => open_exit(app, e),
                     Job::Quiet => {}
                     _ => record::exit(app, e),
                 }
