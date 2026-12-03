@@ -38,7 +38,6 @@ done
 sudo -n chvt 1
 sudo -n journalctl -u fwm-scanout.service --since "@$start" -o cat --no-pager
 REMOTE
-run=$(ssh g815 "sudo -n -u $slot bash -c 'ls -td ~/scanout-runs/*/ | head -1'")
 mkdir -p "$here/../target/hostscanout"
-ssh g815 "sudo -n -u $slot tar -C $run -cf - --wildcards '*.png'" | tar -C "$here/../target/hostscanout" -xf -
+ssh g815 "sudo -n -u $slot bash -c 'cd \$(ls -td ~/scanout-runs/*/ | head -1) && tar -cf - *.png'" | tar -C "$here/../target/hostscanout" -xf -
 echo "screenshots: $here/../target/hostscanout"

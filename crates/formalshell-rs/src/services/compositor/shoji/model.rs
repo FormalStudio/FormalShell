@@ -96,15 +96,18 @@ pub fn snapshot(state: &proto::State) -> Snapshot {
         if w.overlay.is_some() {
             if w.shown { overlaid.push(id.clone()) } else { parked.push(id.clone()) }
         }
-        // As under Hyprland: a tiled fullscreen window covers its output, a
-        // floating one fullscreen or the size of the output covers it as a
-        // float, and a tile filling the output (the bar gone) is no cover.
+        // A fullscreen window covers its output, floating or tiled: formalwm
+        // stacks both over the top layer (Hyprland keeps a floating one
+        // under it). A float the size of the output covers it as a float,
+        // and a tile filling the output (the bar gone) is no cover. X11
+        // games float (fixed size hints), and a toast column left on the
+        // overlay layer over one keeps it off direct scanout.
         if let Some(name) = shown_on.filter(|n| !n.is_empty()) {
             let borderless = w.floating && matches!((&rect, output_rect(&name)), (Some(r), Some(o)) if fills(r, &o));
-            if w.fullscreen && !w.floating {
+            if w.fullscreen {
                 covers.push((name.clone(), id.clone()));
                 fullscreen.push(name);
-            } else if w.fullscreen || borderless {
+            } else if borderless {
                 covers.push((name.clone(), id.clone()));
                 floating_on.push(name);
             }
@@ -338,6 +341,16 @@ mod tests {
         assert!(s.parked.is_empty());
         assert_eq!(s.overlaid, ["tl-console"]);
         assert!(!crate::services::compositor::is_parked(&s, &WindowId::new("tl-console")));
+    }
+
+    #[test]
+    fn a_floating_fullscreen_window_covers_its_output_as_a_tiled_one_does() {
+        let mut state = fixture();
+        state.windows[3].fullscreen = true;
+        state.windows[3].floating = true;
+        let s = snapshot(&state);
+        assert!(s.floating_outputs.is_empty());
+        assert_eq!(s.fullscreen_outputs, ["HDMI-A-1"]);
     }
 
     #[test]
