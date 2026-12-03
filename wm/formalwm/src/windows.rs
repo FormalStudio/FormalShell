@@ -777,8 +777,16 @@ impl Engine {
         }
     }
 
-    /// `focus_on_activate`: a window that asks for attention gets it.
+    /// `focus_on_activate`: a window that asks for attention gets it. A
+    /// notification does not: an X11 toolkit asks for every window it maps.
     pub(crate) fn activated(&mut self, window: Window) {
+        if self
+            .model
+            .window(&window.id())
+            .is_some_and(|w| w.notification)
+        {
+            return;
+        }
         let scrolls = self.model.scrolls();
         if self.model.focus_window(&window.id()) {
             self.model.keep_scrolls(&scrolls, |id| self.scene.waits(id));

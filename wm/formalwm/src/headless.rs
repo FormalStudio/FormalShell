@@ -5191,6 +5191,19 @@ fn a_float_titled_as_notifications_rests_bare_in_the_corner_without_the_keyboard
         Some("toast-main"),
         "the keyboard stays where it was"
     );
+    // SDL and Steam's client ask for the focus as they map a window.
+    let window = handle("toast-app");
+    ask(move |engine| {
+        engine.activated(window);
+        Ok(())
+    })
+    .unwrap();
+    settle();
+    assert_eq!(
+        focused_app().as_deref(),
+        Some("toast-main"),
+        "and an activation does not move it"
+    );
 
     // Down to one card: the corner holds.
     top.set_min_size(380, 120);
