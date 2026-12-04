@@ -1001,11 +1001,8 @@ fn a_workspace_bind_onto_another_output_takes_the_pointer_there() {
         Ok(())
     })
     .unwrap();
-    // Crossing to the first output leaves the focus with the window; a
-    // press on its empty workspace takes it.
+    // Crossing to the first output takes the output.
     session.pointer_to(100.0, 100.0);
-    assert_eq!(state().focused_output, "TEST-2");
-    session.click();
     assert_eq!(state().focused_output, "TEST-1");
     session.chord(&[SUPER, EIGHT]);
     let seen = state();
@@ -1026,8 +1023,7 @@ fn a_workspace_bind_onto_another_output_takes_the_pointer_there() {
         "the pointer at {at:?}, the left window's middle at {left:?}"
     );
 
-    // A focus bind takes the pointer into the middle of the window it
-    // focuses, as Hyprland's movefocus does.
+    // A focus bind on the same output leaves the pointer where it is.
     const H: u32 = 35;
     const L: u32 = 38;
     session.chord(&[SUPER, L]);
@@ -1038,17 +1034,7 @@ fn a_workspace_bind_onto_another_output_takes_the_pointer_there() {
         .find(|w| w.focused)
         .map(|w| w.app_id.clone());
     assert_eq!(focused.as_deref(), Some("right"));
-    let rect = seen.windows.iter().find(|w| w.app_id == "right").unwrap();
-    let rect = rect.rect.as_ref().unwrap();
-    let right = (
-        f64::from(rect.x) + f64::from(rect.width) / 2.0,
-        f64::from(rect.y) + f64::from(rect.height) / 2.0,
-    );
-    let at = session.pointer();
-    assert!(
-        (at.0 - right.0).abs() <= 1.0 && (at.1 - right.1).abs() <= 1.0,
-        "the pointer at {at:?}, the right window's middle at {right:?}"
-    );
+    assert_eq!(session.pointer(), at);
 
     // Already over the window the focus goes to, the pointer stays put.
     let rect = seen.windows.iter().find(|w| w.app_id == "left").unwrap();
@@ -2146,21 +2132,19 @@ fn two_outputs_and_the_touchpad() {
     session.chord(&[SHIFT]);
     assert!(!row("newer").floating);
 
-    // The output follows the window that has the keyboard, not the
-    // pointer: crossing to the first output leaves it where it is. A press
-    // there takes it, and the keyboard stays with its window. The first
-    // output shows an empty workspace.
-    assert_eq!(state().focused_output, "TEST-2");
-    session.pointer_to(WIDTH / 2.0, HEIGHT / 2.0);
+    // The output follows the pointer: crossing to the first output takes
+    // it, and the keyboard stays with its window, through a press there
+    // too. The first output shows an empty workspace.
     assert_eq!(state().focused_output, "TEST-2");
     let mut listener = session.socket();
-    session.click();
+    session.pointer_to(WIDTH / 2.0, HEIGHT / 2.0);
     let told = session.message(&mut listener, |message| {
         message["event"] == proto::event::STATE_CHANGED
             && message["payload"]["focusedOutput"] == "TEST-1"
     });
-    assert!(told.is_some(), "the pressed output is broadcast");
+    assert!(told.is_some(), "the output crossed to is broadcast");
     drop(listener);
+    session.click();
     let seen = state();
     assert_eq!(
         (seen.focused_output.as_str(), seen.focused_window_id),
@@ -2200,13 +2184,7 @@ fn two_outputs_and_the_touchpad() {
         session.click();
         assert_eq!((keyed(), said()), (Some(newer.clone()), newer.clone()));
         session.pointer_to(WIDTH / 2.0, HEIGHT / 2.0);
-        let seen = state();
-        assert_eq!(seen.focused_window_id, newer.clone());
-        assert_ne!(
-            seen.focused_workspace_id.as_str(),
-            workspace,
-            "crossing over does not take the output"
-        );
+        assert_eq!(state().focused_window_id, newer.clone());
         session.call(
             &mut shell,
             proto::method::WORKSPACE_FOCUS,

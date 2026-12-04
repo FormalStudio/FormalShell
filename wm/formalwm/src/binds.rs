@@ -5,7 +5,6 @@ use formalwm_core::{
     chord::{Key, Mods},
     model::Big,
     settings::{BindGroup, Settings},
-    tape::WinId,
 };
 use fs_wm_proto as proto;
 use shojiwm_rs::{prelude::*, runtime_key_binding::RuntimeKeyBindingEntry};
@@ -209,7 +208,6 @@ impl Engine {
 
     pub fn run(&mut self, action: &Action) {
         let focused = self.model.focused_window().cloned();
-        let before = focused.clone();
         let output = self.model.focused_output.clone();
         let changed = match action {
             Action::Spawn(argv) => {
@@ -283,23 +281,18 @@ impl Engine {
         if changed {
             self.commit();
         }
-        self.pointer_follows(action, before.as_ref(), &output);
+        self.pointer_follows(action, &output);
     }
 
-    /// The pointer follows a focus the keyboard moved, as Hyprland's
-    /// dispatchers warp it (`cursor:no_warps` off): into the middle of the
-    /// window that has the focus now, unless it is already over it. A
-    /// workspace bind onto another output with no window there takes it to
-    /// the middle of that output (binds:workspace_center_on 1). Closing a
-    /// window leaves the pointer where it is.
-    fn pointer_follows(&self, action: &Action, before: Option<&WinId>, output: &str) {
-        let refocused = self.model.focused_window() != before;
+    /// The pointer follows a focus the keyboard moved onto another output,
+    /// since the output under the pointer is the focused one: into the
+    /// middle of the window that has the focus now, unless it is already
+    /// over it, or of the output when it has no window there
+    /// (binds:workspace_center_on 1). A focus moved on the same output
+    /// leaves the pointer where it is, as does closing a window.
+    fn pointer_follows(&self, action: &Action, output: &str) {
         let crossed = self.model.focused_output != output;
-        let follows = match action {
-            Action::Close | Action::MoveWindow | Action::ResizeWindow => false,
-            Action::SwapColumn(_) | Action::SwapWindow(_) | Action::ConsumeOrExpel(_) => true,
-            _ => refocused || crossed,
-        };
+        let follows = crossed && !matches!(action, Action::Close | Action::MoveWindow | Action::ResizeWindow);
         if !follows {
             return;
         }

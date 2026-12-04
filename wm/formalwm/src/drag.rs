@@ -494,6 +494,7 @@ impl Engine {
 
     fn pointer_moved(&mut self, at: (f64, f64)) {
         self.arm_idle_pointer();
+        self.point_at(at);
         self.cursor_moved(at);
         self.pip_pointer(at);
         if self.hold.data_drag {

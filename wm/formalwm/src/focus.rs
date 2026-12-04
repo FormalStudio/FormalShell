@@ -35,12 +35,12 @@ pub fn setup() {
 }
 
 impl Engine {
-    /// The output under the pointer takes the focus at a press and at a
-    /// wheel or button bind, which is how one with no window to press on is
-    /// reached; the keyboard stays where it is until a window is pressed.
-    /// Crossing to an output does not take it: the focus stays with the
-    /// window that has the keyboard. Not while something is dragged, which
-    /// belongs to the output it left until it is dropped.
+    /// The output under the pointer takes the focus as the pointer crosses
+    /// onto it and at a press, as under Hyprland's
+    /// `misc:mouse_move_focuses_monitor`, so what the keyboard summons opens
+    /// where the pointer is; the keyboard stays with its window until a
+    /// window is pressed. Not while something is dragged, which belongs to
+    /// the output it left until it is dropped.
     pub fn point_at(&mut self, at: (f64, f64)) {
         if self.hold.data_drag || self.hold.window_drag.is_some() || self.drag.is_some() {
             return;
