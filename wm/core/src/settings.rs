@@ -133,6 +133,9 @@ pub struct OutputSettings {
     pub workspaces: Vec<usize>,
     /// The workspace it shows first.
     pub default_workspace: Option<usize>,
+    /// New tiles go under the focused one, in a column as wide as the
+    /// output, instead of beside it: for a monitor taller than it is wide.
+    pub stack: bool,
 }
 
 /// What a connected output is, for matching.

@@ -12,6 +12,7 @@ pub fn output(name: &str, x: f64, w: f64, h: f64) -> OutputGeo {
         usable: Rect::new(x, 0.0, w, h),
         scale: 1.0,
         default_workspace: None,
+        stack: false,
     }
 }
 

@@ -1615,3 +1615,21 @@ fn a_picture_stays_one_across_outputs_and_stops_being_one_when_it_tiles() {
     model.set_pinned("pip", false);
     assert_eq!(place(&model, "pip").layer, Layer::Float);
 }
+
+#[test]
+fn a_stacking_output_puts_new_tiles_under_the_focus_in_one_full_column() {
+    let mut model = desk();
+    let mut tall = output("A", 0.0, 1080.0, 1920.0);
+    tall.stack = true;
+    model.set_outputs(vec![tall]);
+    open(&mut model, "a");
+    open(&mut model, "b");
+    model.focus_window("a");
+    open(&mut model, "c");
+    let (a, b, c) = (place(&model, "a"), place(&model, "b"), place(&model, "c"));
+    assert_eq!((a.column, a.row), (0, 0));
+    assert_eq!((c.column, c.row), (0, 1));
+    assert_eq!((b.column, b.row), (0, 2));
+    assert_eq!(a.rect.w, 1064.0);
+    assert_eq!(focused(&model), "c");
+}

@@ -508,6 +508,7 @@ impl Engine {
         let geos: Vec<OutputGeo> = outputs
             .iter()
             .filter_map(|output| {
+                let entry = self.settings.output_for(&facts(output));
                 let rect = COMPOSITOR.output.logical_rect(&output.name)?;
                 let usable = untrack(|| COMPOSITOR.layer.usable_area(&output.name)).unwrap_or(rect);
                 let boxed = |rect: Rect| Box2::new(rect.x, rect.y, rect.width, rect.height);
@@ -516,11 +517,10 @@ impl Engine {
                     rect: boxed(rect),
                     usable: boxed(usable),
                     scale: output.scale,
-                    default_workspace: self
-                        .settings
-                        .output_for(&facts(output))
+                    default_workspace: entry
                         .and_then(|entry| entry.default_workspace)
                         .map(|number| number.to_string()),
+                    stack: entry.is_some_and(|entry| entry.stack),
                 })
             })
             .collect();

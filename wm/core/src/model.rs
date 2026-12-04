@@ -67,6 +67,8 @@ pub struct OutputGeo {
     pub scale: f64,
     /// The id of the workspace it shows first.
     pub default_workspace: Option<WsId>,
+    /// New tiles join the focused column as a row below the focus.
+    pub stack: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -696,7 +698,11 @@ impl Model {
         else {
             return;
         };
-        let width = self.options.default_width;
+        let stack = self
+            .workspace(workspace)
+            .and_then(|ws| self.output(&ws.output))
+            .is_some_and(|output| output.geo.stack);
+        let width = if stack { 1.0 } else { self.options.default_width };
         let strip_w = self.strip_w(workspace);
         let Some(ws) = self.workspace_mut(workspace) else {
             return;
@@ -710,9 +716,16 @@ impl Model {
             ws.floats.push(id.to_owned());
             ws.float_focused = true;
         } else {
-            match column {
-                Some(column) => ws.tape.insert_at(column, id.to_owned(), width),
-                None => ws.tape.insert(id.to_owned(), width),
+            // A stacking output puts it under the focused tile, or at the
+            // bottom of the last column when the focus is elsewhere.
+            let into = (stack && !ws.tape.is_empty()).then(|| match column {
+                None => (ws.tape.focus, ws.tape.columns[ws.tape.focus].row + 1),
+                Some(_) => (ws.tape.columns.len() - 1, usize::MAX),
+            });
+            match (into, column) {
+                (Some((column, row)), _) => ws.tape.insert_into(column, row, id.to_owned()),
+                (None, Some(column)) => ws.tape.insert_at(column, id.to_owned(), width),
+                (None, None) => ws.tape.insert(id.to_owned(), width),
             }
             ws.tape.fit(strip_w);
             ws.float_focused = false;
