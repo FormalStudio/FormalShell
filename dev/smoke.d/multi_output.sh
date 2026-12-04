@@ -14,6 +14,9 @@
 # carries while it is open. A panel opened there again, and a click on the
 # second output's own audio cell (its place read off `bar room` once the
 # pointer has promoted that bar) has to close it and open audio there.
+# The pointer then crosses that bar and comes straight back to the first
+# output faster than the shell reads the focus between, and the launcher has
+# to open on the focused output, not the bar the pointer passed over.
 # A fullscreen window there then unmaps that bar, and once it closes the
 # bar's new window has to draw every cell nothing changed with the pointer
 # kept off it: a new window that drew only what changed since the old
@@ -34,7 +37,7 @@
 leg_multi_output_flag="--multi-output"
 leg_multi_output_order=217
 leg_multi_output_compositors="hyprland shoji"
-leg_multi_output_needs="jq wlrctl convert wtype foot"
+leg_multi_output_needs="jq wlrctl convert wtype foot python3"
 leg_multi_output_claims="outputs=shared frame=6/20"
 
 multi_output_second="FS-MULTI"
@@ -67,6 +70,8 @@ multi_output_lock_second_png="$shot_dir/multi-output-lock-second.png"
 multi_output_bare_png="$shot_dir/multi-output-bare.png"
 multi_output_unhidden_png="$shot_dir/multi-output-unhidden.png"
 multi_output_hidden="$shot_dir/multi-output-hidden.txt"
+multi_output_layers_hop="$shot_dir/multi-output-layers-hop.json"
+multi_output_vpointer="$PWD/dev/vpointer.py"
 
 leg_multi_output_fixture() {
   settings_pin '.frame.thickness = 6 | .frame.radius = 20'
@@ -127,6 +132,16 @@ echo "state cell: \$(call panel state)" >> "$multi_output_click"
 call bar room > "$multi_output_room_after" 2>&1
 "$grim_bin" "$multi_output_cell_png" > /dev/null 2>&1
 call panel close > /dev/null 2>&1
+park_at \$((lw / 2)) \$((lh / 2))
+"$python3_bin" "$multi_output_vpointer" move \$((lw / 2 + 640)) \$((2 - lh / 2)) move -\$((lw / 2 + 640)) \$((lh / 2 - 2)) >> "$multi_output_click" 2>&1
+sleep 1
+echo "hop: \$("$wmctl_bin" cursorpos)" >> "$multi_output_click"
+"$wmctl_bin" -j monitors | "$jq_bin" -r '"hop focused: " + (map(select(.focused)) | first | .name)' >> "$multi_output_click" 2>&1
+call menu toggle > /dev/null 2>&1
+sleep 1
+"$wmctl_bin" -j layers > "$multi_output_layers_hop" 2>&1
+call menu toggle > /dev/null 2>&1
+sleep 1
 park_at \$((lw + 640)) 500
 sleep 2
 "$grim_bin" -o "$multi_output_second" "$multi_output_bare_png" > /dev/null 2>&1
@@ -256,6 +271,11 @@ leg_multi_output_assert() {
   [ "$(_multi_output_state cell)" = audio ] || fail "a click on $multi_output_second's audio cell left panel state at '$(_multi_output_state cell)', want audio"
   "$jq_bin" -e --arg s "$multi_output_second" '.[0].screen == $s' "$multi_output_room_after" > /dev/null \
     || fail "the live bar is not on $multi_output_second after its cell was clicked: $("$jq_bin" -c '.[0].screen' "$multi_output_room_after" 2>/dev/null)"
+  local hop_focused
+  hop_focused=$(sed -n 's/^hop focused: //p' "$multi_output_click")
+  n=$("$jq_bin" -r --arg o "$hop_focused" "$layers_jq"'layer_on($o; "formalshell:menu") | length' "$multi_output_layers_hop")
+  [ "$n" -gt 0 ] || fail "after the pointer crossed $multi_output_second's bar and came back, the launcher opened off the focused output $hop_focused: $("$jq_bin" -c 'to_entries | map({(.key): [.value.levels[]?[]?.namespace]}) | add' "$multi_output_layers_hop")"
+  echo "SMOKE_MULTI_OUTPUT_HOP the launcher opened on $hop_focused after the pointer crossed $multi_output_second's bar and came back"
   echo "SMOKE_MULTI_OUTPUT_CELL a click on $multi_output_second's audio cell closed the first output's panel and opened audio there"
   echo "SMOKE_MULTI_OUTPUT_OPEN $multi_output_open_png"
   echo "SMOKE_MULTI_OUTPUT_CLOSED $multi_output_closed_png"

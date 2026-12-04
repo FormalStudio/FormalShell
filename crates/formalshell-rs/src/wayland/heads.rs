@@ -271,10 +271,14 @@ impl App {
     /// it is elsewhere and free. A compositor whose focus stays with the
     /// keyboard (shoji) leaves the pointer on another output's bar, which
     /// `promote` makes live; pulling it back every turn had the two trade
-    /// the bar on every motion.
+    /// the bar on every motion. That hold lasts only while the pointer is
+    /// on the live bar: one that crossed another output's bar and came back
+    /// before the compositor's focus was read in between left focus
+    /// unchanged and the live bar on the output it passed over.
     pub(super) fn follow_focus(&mut self) {
         let focused = self.store.compositor.snapshot.focused_output_name.clone();
-        if focused.is_empty() || focused == self.bars.followed {
+        let held = focused == self.bars.followed && self.pointer_on == Some(Target::Bar);
+        if focused.is_empty() || held {
             return;
         }
         let i = self.bars.spares().find(|(_, s)| s.bar.output == focused).map(|(i, _)| i);
