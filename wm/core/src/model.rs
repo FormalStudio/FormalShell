@@ -971,7 +971,17 @@ impl Model {
                 self.show_workspace(&workspace);
             }
         }
+        self.clear_urgent();
         true
+    }
+
+    /// The focused window has been seen: its urgent mark goes.
+    pub fn clear_urgent(&mut self) {
+        if let Some(id) = self.focused_window().cloned()
+            && let Some(window) = self.window_mut(&id)
+        {
+            window.urgent = false;
+        }
     }
 
     pub fn set_title(&mut self, id: &str, title: &str) {
@@ -1640,6 +1650,7 @@ impl Model {
         let before = self.fullscreen_windows();
         let changed = self.on_tape(from_float, in_zen, op);
         self.unfullscreened(before);
+        self.clear_urgent();
         changed
     }
 

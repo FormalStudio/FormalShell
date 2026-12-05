@@ -350,6 +350,9 @@ fn z_of(layer: Layer, order: usize) -> i32 {
 impl Engine {
     /// After the model changed: everything that follows from it.
     pub fn commit(&mut self) {
+        // Whatever path moved the focus: a closed window, a workspace, the
+        // keyboard handed back.
+        self.model.clear_urgent();
         // Before the new size is written, so the state change can ride
         // with it.
         for id in self.model.take_unfullscreen() {

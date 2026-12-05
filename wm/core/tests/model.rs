@@ -551,6 +551,25 @@ fn a_window_that_maps_under_a_focused_fullscreen_game_waits_behind_it() {
 }
 
 #[test]
+fn a_window_that_waited_behind_a_game_is_urgent_until_it_takes_the_focus() {
+    let mut model = playing("game");
+    map(&mut model, other("steam"), Placement::default());
+    assert!(model.window("steam").unwrap().urgent);
+    assert!(model.focus_column(Side::Next));
+    assert_eq!(focused(&model), "steam");
+    assert!(!model.window("steam").unwrap().urgent);
+}
+
+#[test]
+fn a_window_whose_activation_waited_is_urgent_until_it_takes_the_focus() {
+    let mut model = playing("game");
+    model.set_urgent("a", true);
+    assert!(model.window("a").unwrap().urgent);
+    assert!(model.focus_window("a"));
+    assert!(!model.window("a").unwrap().urgent);
+}
+
+#[test]
 fn the_games_own_dialog_shows_over_it_with_the_focus() {
     let mut model = playing("game");
     let child = NewWindow {
