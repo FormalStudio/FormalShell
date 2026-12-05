@@ -86,12 +86,16 @@ impl App {
         // Placed off the same line as every panel: its insets, and beside a
         // side line, that line's side.
         let place = chrome.place(None);
-        let mut insets = place.insets();
+        let lined = place.insets();
         let spec = place.corner(fs_info::notifications::position_spec(Some(crate::settings::NOTIFICATIONS_POSITION.get(&self.store.config))));
         let right = spec.right;
         let theme = &self.store.theme.theme;
         let cast = *self.toast_cast.get_or_insert_with(|| surfaces::toasts::column_cast(theme));
-        let column = (right, surfaces::toasts::column_width(theme, cast, &insets, right));
+        // The column keeps the line's width while a fullscreen window has
+        // the bar down, so entering fullscreen never remaps it (see above);
+        // the stack inside moves out to the bare edge.
+        let column = (right, surfaces::toasts::column_width(theme, cast, &lined, right));
+        let mut insets = if chrome.bar_hidden() { Insets::default() } else { lined };
         self.clear_of_cards(&mut insets, spec);
         // The column stays mapped between toasts (see above), so it is moved
         // to the live bar's output only when a toast arrives on an empty one.

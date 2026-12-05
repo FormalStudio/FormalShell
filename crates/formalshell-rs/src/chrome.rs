@@ -145,6 +145,12 @@ impl Chrome {
     pub fn bar_covered(&self) -> bool {
         self.covered(&self.name)
     }
+
+    /// Whether the bar's window is down under a fullscreen window, its
+    /// strip and frame ring with it.
+    pub fn bar_hidden(&self) -> bool {
+        self.hidden
+    }
 }
 
 #[cfg(test)]
