@@ -38,6 +38,10 @@ pub struct Win {
     pub held: Option<TimerHandle>,
     /// Fullscreen as the client asked before it was placed.
     pub asked_fullscreen: bool,
+    /// The output that request named: an X11 game's is the monitor its
+    /// window sits on, which Wine keeps it fullscreen on only at that
+    /// monitor's size.
+    pub asked_output: Option<String>,
     /// The client has drawn it: Hyprland's mapped.
     pub drawn: bool,
     /// The size its client draws and those it was told since: a buffer at

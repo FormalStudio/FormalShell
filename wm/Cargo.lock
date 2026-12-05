@@ -1375,7 +1375,7 @@ checksum = "5e5032e24019045c762d3c0f28f5b6b8bbf38563a65908389bf7978758920897"
 [[package]]
 name = "macros"
 version = "0.1.0"
-source = "git+https://github.com/FormalSnake/xwayland-satellite.git?rev=7d1bd290b9ba344e5d59987d3755d6aa0e792306#7d1bd290b9ba344e5d59987d3755d6aa0e792306"
+source = "git+https://github.com/FormalSnake/xwayland-satellite.git?rev=b3f73166dfef45733e495fec8d08f654ae5695fb#b3f73166dfef45733e495fec8d08f654ae5695fb"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2170,7 +2170,7 @@ checksum = "0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64"
 [[package]]
 name = "shojiwm_lib"
 version = "0.1.0"
-source = "git+https://github.com/FormalSnake/ShojiWM.git?rev=a100d23282e91e7e0f682da5ab8439ffc49cb58d#a100d23282e91e7e0f682da5ab8439ffc49cb58d"
+source = "git+https://github.com/FormalSnake/ShojiWM.git?rev=5612b0f720596af3b461566689c4e5d1bba1d8b2#5612b0f720596af3b461566689c4e5d1bba1d8b2"
 dependencies = [
  "bitflags 2.11.0",
  "bumpalo",
@@ -2209,7 +2209,7 @@ dependencies = [
 [[package]]
 name = "shojiwm_rs"
 version = "0.1.0"
-source = "git+https://github.com/FormalSnake/ShojiWM.git?rev=a100d23282e91e7e0f682da5ab8439ffc49cb58d#a100d23282e91e7e0f682da5ab8439ffc49cb58d"
+source = "git+https://github.com/FormalSnake/ShojiWM.git?rev=5612b0f720596af3b461566689c4e5d1bba1d8b2#5612b0f720596af3b461566689c4e5d1bba1d8b2"
 dependencies = [
  "serde_json",
  "shojiwm_lib",
@@ -3797,7 +3797,7 @@ dependencies = [
 [[package]]
 name = "wl_drm"
 version = "0.1.0"
-source = "git+https://github.com/FormalSnake/xwayland-satellite.git?rev=7d1bd290b9ba344e5d59987d3755d6aa0e792306#7d1bd290b9ba344e5d59987d3755d6aa0e792306"
+source = "git+https://github.com/FormalSnake/xwayland-satellite.git?rev=b3f73166dfef45733e495fec8d08f654ae5695fb#b3f73166dfef45733e495fec8d08f654ae5695fb"
 dependencies = [
  "wayland-client",
  "wayland-scanner",
@@ -3920,7 +3920,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 [[package]]
 name = "xwayland-satellite"
 version = "0.8.2"
-source = "git+https://github.com/FormalSnake/xwayland-satellite.git?rev=7d1bd290b9ba344e5d59987d3755d6aa0e792306#7d1bd290b9ba344e5d59987d3755d6aa0e792306"
+source = "git+https://github.com/FormalSnake/xwayland-satellite.git?rev=b3f73166dfef45733e495fec8d08f654ae5695fb#b3f73166dfef45733e495fec8d08f654ae5695fb"
 dependencies = [
  "ab_glyph",
  "anyhow",

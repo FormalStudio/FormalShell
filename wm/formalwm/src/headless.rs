@@ -43,7 +43,7 @@ use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle,
     backend::ObjectId,
     protocol::{
-        wl_buffer, wl_compositor, wl_keyboard, wl_region, wl_registry, wl_seat, wl_shm,
+        wl_buffer, wl_compositor, wl_keyboard, wl_output, wl_region, wl_registry, wl_seat, wl_shm,
         wl_shm_pool, wl_surface,
     },
 };
@@ -780,6 +780,52 @@ struct Client {
     log: HashMap<ObjectId, Vec<Configure>>,
     /// The last word on its shortcuts inhibitor: true for `active`.
     inhibitor: Option<bool>,
+    /// Each bound output's name.
+    outputs: HashMap<ObjectId, String>,
+    /// Each surface's enters (true) and leaves of bound outputs, by name.
+    entered: HashMap<ObjectId, Vec<(bool, String)>>,
+}
+
+impl Dispatch<wl_surface::WlSurface, ()> for Client {
+    fn event(
+        client: &mut Self,
+        surface: &wl_surface::WlSurface,
+        event: wl_surface::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let (entered, output) = match event {
+            wl_surface::Event::Enter { output } => (true, output),
+            wl_surface::Event::Leave { output } => (false, output),
+            _ => return,
+        };
+        let name = client
+            .outputs
+            .get(&output.id())
+            .cloned()
+            .unwrap_or_default();
+        client
+            .entered
+            .entry(surface.id())
+            .or_default()
+            .push((entered, name));
+    }
+}
+
+impl Dispatch<wl_output::WlOutput, ()> for Client {
+    fn event(
+        client: &mut Self,
+        output: &wl_output::WlOutput,
+        event: wl_output::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_output::Event::Name { name } = event {
+            client.outputs.insert(output.id(), name);
+        }
+    }
 }
 
 impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Client {
@@ -893,7 +939,6 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for Client {
 ignore_events!(
     wl_compositor::WlCompositor,
     wl_region::WlRegion,
-    wl_surface::WlSurface,
     wl_shm::WlShm,
     wl_shm_pool::WlShmPool,
     wl_buffer::WlBuffer,
@@ -4632,6 +4677,343 @@ fn a_fullscreen_game_keeps_the_focus_when_another_client_maps_a_window() {
             .iter()
             .any(|w| w.app_id == "steam" && w.urgent)
     );
+}
+
+/// The live desk: a scale 1 monitor and a taller one at 1.25 right of it,
+/// as Xwayland's satellite sees them.
+const DESK_AND_TALL: &str = r#"{
+  "outputs": [
+    { "name": "HDMI-A-1", "position": [0, 0], "scale": 1.0, "workspaces": [1, 2], "defaultWorkspace": 1 },
+    { "name": "DP-2", "position": [2560, 0], "scale": 1.25, "workspaces": [4, 5], "defaultWorkspace": 4 }
+  ],
+  "directScanout": false
+}"#;
+
+fn desk_and_tall(test: &str) -> Session {
+    let display = |name, size| Screen {
+        name,
+        identity: ["test", name, ""],
+        size,
+        refresh: 60_000,
+    };
+    Session::new(
+        test,
+        DESK_AND_TALL,
+        &[
+            display("HDMI-A-1", (2560, 1440)),
+            display("DP-2", (2560, 2880)),
+        ],
+    )
+}
+
+impl Session {
+    /// The client's wl_output for the output named `name`.
+    fn output_named(&mut self, name: &str) -> wl_output::WlOutput {
+        let qh = self.queue.handle();
+        let globals: Vec<u32> = self
+            .client
+            .globals
+            .iter()
+            .filter(|(interface, _)| interface == "wl_output")
+            .map(|(_, global)| *global)
+            .collect();
+        let bound: Vec<wl_output::WlOutput> = globals
+            .into_iter()
+            .map(|global| self.registry.bind(global, 4, &qh, ()))
+            .collect();
+        self.roundtrip();
+        bound
+            .into_iter()
+            .find(|output| self.client.outputs.get(&output.id()).map(String::as_str) == Some(name))
+            .unwrap_or_else(|| panic!("no wl_output named {name}"))
+    }
+}
+
+/// An X11 game asks for fullscreen on the monitor its window sits on before
+/// its first commit, while the keyboard is on the other output at 1.25: it
+/// opens there, configured once at that output's size, never the focused
+/// output's or a tile's, and stays fullscreen on it once drawn.
+#[test]
+fn a_game_asking_for_fullscreen_on_an_output_opens_there_whatever_has_the_focus() {
+    use xdg_toplevel::State;
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut session = desk_and_tall("fullscreen-named-output");
+    rule(
+        "steam_app_1",
+        rules::Effect {
+            content: Some("game".into()),
+            ..Default::default()
+        },
+    );
+    session.turn(|engine| {
+        engine.model.focus_output("DP-2");
+        engine.commit();
+        Ok(())
+    });
+    let (tall, tall_top) = session.bare("tall");
+    session.commit(&tall);
+    let told = session.configured(&tall_top);
+    session.draw(&tall, told.0, told.1);
+    settle();
+    session.caught_up();
+    assert_eq!(
+        ask(|engine| Ok(engine.model.focused_output.clone())).unwrap(),
+        "DP-2"
+    );
+
+    let desk = session.output_named("HDMI-A-1");
+    let (game, game_top) = session.bare("steam_app_1");
+    game_top.set_fullscreen(Some(&desk));
+    session.commit(&game);
+    let first = configures(&mut session, &game_top);
+    assert_eq!(first.len(), 1, "one configure before it draws: {first:?}");
+    assert_eq!(first[0].0, (2560, 1440), "{first:?}");
+    assert!(
+        first[0].1.contains(&(State::Fullscreen as u32)),
+        "{first:?}"
+    );
+    // Wine fixes a borderless window's size by its first buffer, which
+    // places it again as a float.
+    game_top.set_min_size(2560, 1440);
+    game_top.set_max_size(2560, 1440);
+    session.draw(&game, 2560, 1440);
+    settle();
+    session.caught_up();
+
+    let id = id_of_app("steam_app_1");
+    assert!(look(&id).floating, "placed again as a float");
+    assert_eq!(look(&id).output, "HDMI-A-1");
+    let game = state()
+        .windows
+        .into_iter()
+        .find(|w| w.app_id == "steam_app_1");
+    assert!(game.as_ref().is_some_and(|w| w.fullscreen), "{game:?}");
+    for (size, states) in configures(&mut session, &game_top) {
+        assert_eq!(size, (2560, 1440));
+        assert!(states.contains(&(State::Fullscreen as u32)));
+    }
+}
+
+/// A borderless game fullscreen on the desk, Wine's fixed size floating it,
+/// a tile of another client taking the focus on the same workspace and the
+/// game picked again: every configure the game gets is the desk's rect in
+/// the fullscreen state, it never leaves the desk, and a move its client
+/// asks for while fullscreen leaves it where it is.
+#[test]
+fn a_fullscreen_game_behind_a_tile_and_back_is_only_ever_told_its_monitor() {
+    use xdg_toplevel::State;
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut session = desk_and_tall("fullscreen-game-behind");
+    rule(
+        "steam_app_4",
+        rules::Effect {
+            content: Some("game".into()),
+            ..Default::default()
+        },
+    );
+    let desk = session.output_named("HDMI-A-1");
+    let (game, game_top) = session.bare("steam_app_4");
+    game_top.set_min_size(2560, 1440);
+    game_top.set_max_size(2560, 1440);
+    game_top.set_fullscreen(Some(&desk));
+    session.commit(&game);
+    session.draw(&game, 2560, 1440);
+    settle();
+    session.caught_up();
+    let id = id_of_app("steam_app_4");
+    assert_eq!(look(&id).output, "HDMI-A-1");
+
+    let mut peer = session.connect();
+    session.swap(&mut peer);
+    let (pacer, pacer_top) = session.bare("pacer");
+    session.commit(&pacer);
+    let told = session.configured(&pacer_top);
+    session.draw(&pacer, told.0, told.1);
+    session.swap(&mut peer);
+    settle();
+    session.caught_up();
+    focus_app(&mut session, "pacer");
+    assert_eq!(focused_app().as_deref(), Some("pacer"));
+    focus_app(&mut session, "steam_app_4");
+    assert_eq!(focused_app().as_deref(), Some("steam_app_4"));
+
+    let window = handle("steam_app_4");
+    session.turn(move |engine| {
+        use shojiwm_rs::ssd::{
+            PointerModifierStateSnapshot, WindowMoveEventSnapshot, WindowMovePhaseSnapshot as Move,
+            WindowMoveSourceSnapshot, WindowPositionSnapshot, WindowResizePointSnapshot as Point,
+        };
+        let rect = WindowPositionSnapshot {
+            x: 0.0,
+            y: 0.0,
+            width: 2560.0,
+            height: 1440.0,
+        };
+        for (phase, by) in [
+            (Move::Start, 0.0),
+            (Move::Update, 100.0),
+            (Move::End, 100.0),
+        ] {
+            let event = WindowMoveEventSnapshot {
+                source: WindowMoveSourceSnapshot::Xwayland,
+                phase,
+                start_pointer: Point { x: 500.0, y: 500.0 },
+                current_pointer: Point {
+                    x: 500.0 + by,
+                    y: 500.0 + by,
+                },
+                delta: Point { x: by, y: by },
+                start_rect: rect,
+                current_rect: WindowPositionSnapshot {
+                    x: by,
+                    y: by,
+                    ..rect
+                },
+                output_name: Some("HDMI-A-1".into()),
+                modifiers: PointerModifierStateSnapshot {
+                    logo: false,
+                    alt: false,
+                    ctrl: false,
+                    shift: false,
+                },
+                timestamp: 0,
+            };
+            engine.window_move(window, &event);
+        }
+        Ok(())
+    });
+    settle();
+    session.caught_up();
+
+    let seen = configures(&mut session, &game_top);
+    for (size, states) in &seen {
+        assert_eq!(*size, (2560, 1440), "{seen:?}");
+        assert!(states.contains(&(State::Fullscreen as u32)), "{seen:?}");
+    }
+    let game_state = state()
+        .windows
+        .into_iter()
+        .find(|w| w.app_id == "steam_app_4");
+    assert!(
+        game_state
+            .as_ref()
+            .is_some_and(|w| w.fullscreen && w.focused),
+        "{game_state:?}"
+    );
+    assert_eq!(look(&id).drawn.x, 0.0);
+    let entered = session
+        .client
+        .entered
+        .get(&game.id())
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        entered.iter().all(|(_, name)| name == "HDMI-A-1") && entered.iter().all(|(on, _)| *on),
+        "{entered:?}"
+    );
+}
+
+/// A borderless game, its size fixed as Wine fixes it, leaves fullscreen of
+/// its own accord: it floats at the size it says it is in the middle of its
+/// output and is never told a tile's size. A game whose size is free tiles.
+#[test]
+fn a_fixed_size_game_leaving_fullscreen_floats_at_its_own_size() {
+    use xdg_toplevel::State;
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut session = desk_and_tall("fullscreen-game-leaves");
+    rule(
+        "steam_app_2",
+        rules::Effect {
+            content: Some("game".into()),
+            ..Default::default()
+        },
+    );
+    rule(
+        "steam_app_3",
+        rules::Effect {
+            content: Some("game".into()),
+            ..Default::default()
+        },
+    );
+
+    // Fixed only once it is up, so it fullscreens as a tile, as Proton's
+    // window did.
+    let (game, game_top) = session.bare("steam_app_2");
+    game_top.set_fullscreen(None);
+    session.commit(&game);
+    let desk = session.configured(&game_top);
+    session.draw(&game, desk.0, desk.1);
+    settle();
+    session.caught_up();
+    assert!(!look(&id_of_app("steam_app_2")).floating);
+    game_top.set_min_size(desk.0, desk.1);
+    game_top.set_max_size(desk.0, desk.1);
+    session.draw(&game, desk.0, desk.1);
+    settle();
+    session.caught_up();
+    let seen = configures(&mut session, &game_top).len();
+
+    // Windowed at 1600x900 in its own settings: Wine drops the state, then
+    // fixes the new size and draws it.
+    let id = id_of_app("steam_app_2");
+    let origin = ask({
+        let id = id.clone();
+        move |engine| {
+            let output = engine.model.output_of(&id).ok_or("on no output")?;
+            Ok(engine.model.output(&output).ok_or("no output")?.geo.rect)
+        }
+    })
+    .unwrap();
+    game_top.unset_fullscreen();
+    session.roundtrip();
+    settle();
+    session.caught_up();
+    assert!(look(&id).floating, "it floats");
+    game_top.set_min_size(1600, 900);
+    game_top.set_max_size(1600, 900);
+    session.draw(&game, 1600, 900);
+    settle();
+    session.caught_up();
+    let seen_now = look(&id);
+    assert!(seen_now.floating, "it floats");
+    assert_eq!((seen_now.rect.w, seen_now.rect.h), (1600.0, 900.0));
+    let middle = seen_now.rect.center();
+    let output_middle = origin.center();
+    assert!(
+        (middle.0 - output_middle.0).abs() <= 1.0 && (middle.1 - output_middle.1).abs() <= 1.0,
+        "{:?} in {origin:?}",
+        seen_now.rect
+    );
+    let after = configures(&mut session, &game_top);
+    let tiled = [
+        State::TiledLeft as u32,
+        State::TiledRight as u32,
+        State::TiledTop as u32,
+        State::TiledBottom as u32,
+    ];
+    for (_, states) in &after[seen..] {
+        assert!(!states.contains(&(State::Fullscreen as u32)), "{after:?}");
+        assert!(!states.iter().any(|s| tiled.contains(s)), "{after:?}");
+    }
+    assert_eq!(after.last().map(|c| c.0), Some((1600, 900)), "{after:?}");
+
+    let (free, free_top) = session.bare("steam_app_3");
+    free_top.set_fullscreen(None);
+    session.commit(&free);
+    session.draw(&free, 2560, 1440);
+    settle();
+    session.caught_up();
+    free_top.unset_fullscreen();
+    session.commit(&free);
+    settle();
+    session.caught_up();
+    assert!(!look(&id_of_app("steam_app_3")).floating, "it tiles");
 }
 
 /// Where the scene draws a window, which the model's rect in the state is

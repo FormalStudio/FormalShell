@@ -273,7 +273,7 @@ impl Engine {
             .map(|output| output.geo.name.clone())
     }
 
-    fn window_move(&mut self, window: Window, event: &WindowMoveEventSnapshot) {
+    pub(crate) fn window_move(&mut self, window: Window, event: &WindowMoveEventSnapshot) {
         let id = window.id();
         let ending = matches!(
             event.phase,

@@ -259,7 +259,8 @@ pub fn setup(signals: Signals) {
     COMPOSITOR.event.on_window_fullscreen_request(
         |window, event: &WindowFullscreenRequestEventSnapshot| {
             let on = event.fullscreen;
-            enter(move |engine| engine.set_big(window, Big::Fullscreen, on));
+            let output = event.output_name.clone();
+            enter(move |engine| engine.fullscreen_asked(window, on, output));
         },
     );
     COMPOSITOR.event.on_window_maximize_request(
@@ -287,6 +288,7 @@ impl Engine {
                 sized: false,
                 held: None,
                 asked_fullscreen: false,
+                asked_output: None,
                 drawn: false,
                 told: Vec::new(),
                 resizing: false,
@@ -313,7 +315,22 @@ impl Engine {
         let (app_id, title, x11) = self.facts(window);
         let effect = self.effect(window);
         let floating = effect.float == Some(true) || effect.overlay.is_some();
-        let workspace = effect.workspace.map(|number| number.to_string());
+        let asked_fullscreen = self
+            .windows
+            .get_mut(&id)
+            .is_some_and(|win| std::mem::take(&mut win.asked_fullscreen));
+        let asked_output = self
+            .windows
+            .get_mut(&id)
+            .and_then(|win| win.asked_output.take());
+        let fullscreen = window.is_fullscreen().get_untracked() || asked_fullscreen;
+        // Fullscreen on the output the client named, never the one that
+        // merely has the focus: its first configure is that output's size.
+        let named = asked_output
+            .filter(|_| fullscreen)
+            .and_then(|name| self.model.output(&name))
+            .map(|output| output.active.clone());
+        let workspace = effect.workspace.map(|number| number.to_string()).or(named);
         let output = workspace
             .as_deref()
             .and_then(|id| self.model.workspace(id))
@@ -326,11 +343,6 @@ impl Engine {
             });
         let float_rect = rules::float_rect(&effect, area, None);
         let sized = effect.size.is_some();
-        let asked_fullscreen = self
-            .windows
-            .get_mut(&id)
-            .is_some_and(|win| std::mem::take(&mut win.asked_fullscreen));
-        let fullscreen = window.is_fullscreen().get_untracked() || asked_fullscreen;
         // A picture in picture floats and pins unless a rule says otherwise.
         let pip = !fullscreen
             && crate::pip::allowed(&effect)
@@ -429,9 +441,14 @@ impl Engine {
         // The maximize or fullscreen it has now, not what it asked before
         // its first placement, which a later request may have taken back.
         let big = self.model.big_of(&id);
+        let output = self.model.output_of(&id);
         self.model.close(&id);
         if let Some(win) = self.windows.get_mut(&id) {
             win.placed = false;
+            if big == Some(Big::Fullscreen) {
+                win.asked_fullscreen = true;
+                win.asked_output = output;
+            }
         }
         self.place(window);
         if big.is_some() {
@@ -695,9 +712,51 @@ impl Engine {
     }
 
     fn bounded(&mut self, window: Window) {
-        if self.model.set_max_size(&window.id(), max_size(window)) {
+        let fixed = self.refit_game(window);
+        if self.model.set_max_size(&window.id(), max_size(window)) || fixed {
             self.commit();
         }
+    }
+
+    /// A floating game whose size Wine fixed anew, as it does a moment
+    /// after it leaves fullscreen or when its windowed size changes, takes
+    /// that size about its middle.
+    fn refit_game(&mut self, window: Window) -> bool {
+        let id = window.id();
+        let Some(record) = self.model.window(&id) else {
+            return false;
+        };
+        if !record.floating || record.pip || record.content != "game" || record.big.is_some() {
+            return false;
+        }
+        let limits = window.size_constraints().get_untracked();
+        let Some(fixed) = limits
+            .min
+            .filter(|min| min.width > 0 && min.height > 0 && limits.max == Some(*min))
+        else {
+            return false;
+        };
+        let Some(output) = self
+            .model
+            .output_of(&id)
+            .and_then(|name| self.model.output(&name))
+            .map(|output| output.geo.rect)
+        else {
+            return false;
+        };
+        let rest = record.float_rect;
+        let (w, h) = (
+            f64::from(fixed.width).min(output.w),
+            f64::from(fixed.height).min(output.h),
+        );
+        if (rest.w - w).abs() < 1.0 && (rest.h - h).abs() < 1.0 {
+            return false;
+        }
+        let (cx, cy) = rest.center();
+        let x = (cx - w / 2.0).clamp(0.0, output.w - w).round();
+        let y = (cy - h / 2.0).clamp(0.0, output.h - h).round();
+        self.model
+            .place(&id, Box2::new(x, y, w, h).translate(output.x, output.y))
     }
 
     /// The compositor keeps the window's last picture for as long as it was
@@ -810,6 +869,71 @@ impl Engine {
             self.model.keep_scrolls(&scrolls, |id| self.scene.waits(id));
             self.commit();
         }
+    }
+
+    /// A client's own fullscreen request, on the output it names if any.
+    fn fullscreen_asked(&mut self, window: Window, on: bool, output: Option<String>) {
+        let id = window.id();
+        if let Some(win) = self.windows.get_mut(&id).filter(|win| !win.placed) {
+            win.asked_fullscreen = on;
+            win.asked_output = output.filter(|_| on);
+            return;
+        }
+        if !on && self.unfullscreen_game(window) {
+            return self.commit();
+        }
+        let elsewhere = output
+            .filter(|_| on)
+            .filter(|name| self.model.output_of(&id).as_deref() != Some(name.as_str()))
+            .and_then(|name| self.model.output(&name))
+            .map(|output| output.active.clone());
+        if let Some(workspace) = elsewhere
+            && self.model.move_to_workspace(&id, &workspace, true)
+        {
+            self.commit();
+        }
+        self.set_big(window, Big::Fullscreen, on);
+    }
+
+    /// Wine drops a game's fullscreen whenever its window stops covering
+    /// its monitor exactly, and pins a borderless game's size limits to
+    /// the size it was last given: a tile would hand it the layout's size,
+    /// which it would keep. A game that says it is one size floats at that
+    /// size instead, in the middle of its output; one that leaves its size
+    /// free tiles as any window does.
+    fn unfullscreen_game(&mut self, window: Window) -> bool {
+        let id = window.id();
+        if self.model.big_of(&id) != Some(Big::Fullscreen)
+            || self.model.window(&id).is_none_or(|w| w.content != "game")
+        {
+            return false;
+        }
+        let limits = window.size_constraints().get_untracked();
+        let Some(fixed) = limits
+            .min
+            .filter(|min| min.width > 0 && min.height > 0 && limits.max == Some(*min))
+        else {
+            return false;
+        };
+        let Some(output) = self
+            .model
+            .output_of(&id)
+            .and_then(|name| self.model.output(&name))
+            .map(|output| output.geo.rect)
+        else {
+            return false;
+        };
+        self.model.set_big(&id, None);
+        self.model.set_floating(&id, Some(true));
+        let size = (
+            f64::from(fixed.width).min(output.w),
+            f64::from(fixed.height).min(output.h),
+        );
+        let rect = self
+            .centred(window, output, size)
+            .translate(output.x, output.y);
+        self.model.place(&id, rect);
+        true
     }
 
     fn set_big(&mut self, window: Window, kind: Big, on: bool) {
