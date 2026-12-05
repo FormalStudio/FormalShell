@@ -3,7 +3,7 @@ mod common;
 use common::*;
 use formalwm_core::{
     geom::Rect,
-    model::{Big, Home, Layer, Options, Placement, WorkspaceSpec},
+    model::{Big, Home, Layer, Model, NewWindow, Options, Placement, WorkspaceSpec},
     tape::Side,
 };
 
@@ -478,6 +478,120 @@ fn a_fullscreen_column_keeps_the_output_whatever_has_the_focus() {
     );
     assert_eq!(model.fullscreen_on("A").map(String::as_str), Some("b"));
     assert!(model.take_unfullscreen().is_empty());
+}
+
+/// `a` and a fullscreen tile `game`, focused, showing `content`.
+fn playing(content: &str) -> Model {
+    let mut model = desk();
+    open(&mut model, "a");
+    open(&mut model, "game");
+    assert!(model.set_big("game", Some(Big::Fullscreen)));
+    model.set_content("game", content);
+    model
+}
+
+fn map(model: &mut Model, new: NewWindow, placement: Placement) {
+    model.open(
+        NewWindow {
+            title: new.id.to_uppercase(),
+            ..new
+        },
+        placement,
+    );
+}
+
+fn other(id: &str) -> NewWindow {
+    NewWindow {
+        id: id.to_owned(),
+        app_id: "steam".to_owned(),
+        pid: 200,
+        x11: true,
+        ..NewWindow::default()
+    }
+}
+
+#[test]
+fn a_window_that_maps_under_a_focused_fullscreen_game_waits_behind_it() {
+    let full = Rect::new(0.0, 0.0, 1920.0, 1080.0);
+    let mut model = playing("game");
+    let scroll = model.workspace("1").unwrap().tape.scroll;
+    assert_eq!(model.game_on("1").map(String::as_str), Some("game"));
+
+    map(&mut model, other("steam"), Placement::default());
+    assert_eq!(focused(&model), "game");
+    assert_eq!(model.workspace("1").unwrap().tape.scroll, scroll);
+    assert_eq!(model.fullscreen_on("A").map(String::as_str), Some("game"));
+    assert_eq!(
+        (on_screen(&model, "game"), place(&model, "game").layer),
+        (full, Layer::Fullscreen)
+    );
+    assert_eq!(
+        place(&model, "steam").column,
+        place(&model, "game").column + 1
+    );
+    assert!(model.window("steam").unwrap().urgent);
+
+    // A float of another app, and one of the same X11 client that is no
+    // dialog, wait too.
+    map(&mut model, other("chat"), floating());
+    let plain = NewWindow {
+        app_id: "app.game".to_owned(),
+        ..other("updater")
+    };
+    map(&mut model, plain, floating());
+    assert_eq!(focused(&model), "game");
+    assert_eq!(model.fullscreen_on("A").map(String::as_str), Some("game"));
+    assert!(model.window("chat").unwrap().urgent);
+    assert!(model.window("updater").unwrap().urgent);
+
+    // Found once the user moves the focus.
+    assert!(model.focus_column(Side::Next));
+    assert_eq!(focused(&model), "steam");
+    assert!(model.take_unfullscreen().is_empty());
+}
+
+#[test]
+fn the_games_own_dialog_shows_over_it_with_the_focus() {
+    let mut model = playing("game");
+    let child = NewWindow {
+        parent: Some("game".to_owned()),
+        ..other("child")
+    };
+    map(&mut model, child, floating());
+    assert_eq!(focused(&model), "child");
+    assert!(!model.window("child").unwrap().urgent);
+
+    let mut model = playing("game");
+    let dialog = NewWindow {
+        app_id: "app.game".to_owned(),
+        dialog: true,
+        ..other("dialog")
+    };
+    map(&mut model, dialog, floating());
+    assert_eq!(focused(&model), "dialog");
+
+    let mut model = playing("game");
+    let native = NewWindow {
+        id: "native".to_owned(),
+        pid: 100,
+        ..NewWindow::default()
+    };
+    map(&mut model, native, floating());
+    assert_eq!(focused(&model), "native", "a float of the game's client");
+}
+
+#[test]
+fn a_window_that_maps_over_a_fullscreen_video_or_a_game_not_focused_takes_the_focus() {
+    let mut model = playing("video");
+    map(&mut model, other("steam"), Placement::default());
+    assert_eq!(focused(&model), "steam");
+    assert!(!model.window("steam").unwrap().urgent);
+
+    let mut model = playing("game");
+    model.focus_window("a");
+    assert_eq!(model.game_on("1"), None);
+    map(&mut model, other("steam"), Placement::default());
+    assert_eq!(focused(&model), "steam");
 }
 
 #[test]

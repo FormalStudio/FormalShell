@@ -83,6 +83,14 @@ struct Session {
     files: Vec<File>,
 }
 
+/// Another client's connection, swapped into a `Session` to act.
+struct Peer {
+    connection: Connection,
+    queue: EventQueue<Client>,
+    client: Client,
+    registry: wl_registry::WlRegistry,
+}
+
 /// The tests share the process's environment, so they take turns.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
@@ -182,6 +190,36 @@ impl Session {
         };
         session.roundtrip();
         session
+    }
+
+    /// A second client on the compositor's socket.
+    fn connect(&mut self) -> Peer {
+        let runtime = std::env::var_os("XDG_RUNTIME_DIR").unwrap();
+        let socket =
+            UnixStream::connect(std::path::Path::new(&runtime).join(&self.state.socket_name))
+                .unwrap();
+        let connection = Connection::from_socket(socket).unwrap();
+        let queue = connection.new_event_queue();
+        let registry = connection.display().get_registry(&queue.handle(), ());
+        let mut peer = Peer {
+            connection,
+            queue,
+            client: Client::default(),
+            registry,
+        };
+        self.swap(&mut peer);
+        self.roundtrip();
+        self.swap(&mut peer);
+        peer
+    }
+
+    /// The session's calls speak for `peer` from here, and `peer` holds
+    /// the client they spoke for.
+    fn swap(&mut self, peer: &mut Peer) {
+        std::mem::swap(&mut self.connection, &mut peer.connection);
+        std::mem::swap(&mut self.queue, &mut peer.queue);
+        std::mem::swap(&mut self.client, &mut peer.client);
+        std::mem::swap(&mut self.registry, &mut peer.registry);
     }
 
     fn roundtrip(&mut self) {
@@ -4531,6 +4569,69 @@ fn a_fullscreen_window_keeps_its_size_whatever_takes_the_focus() {
             .any(|w| w.app_id == "helper" && w.urgent)
     );
     unchanged(&mut session, "an activation under the game");
+}
+
+/// A native game fullscreen and focused on the g815's desk beside a tile,
+/// and another client's window mapping on its workspace, as Steam's main
+/// window does over a Proton game: the game keeps the keyboard, its size,
+/// its place and its fullscreen, and the new window waits beside it, urgent.
+#[test]
+fn a_fullscreen_game_keeps_the_focus_when_another_client_maps_a_window() {
+    use xdg_toplevel::State;
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut session = g815("game-kept");
+    let desk = (2560, 1440);
+    rule(
+        "native-game",
+        rules::Effect {
+            content: Some("game".into()),
+            ..Default::default()
+        },
+    );
+
+    let (left, left_top) = session.bare("left");
+    session.commit(&left);
+    let told = session.configured(&left_top);
+    session.draw(&left, told.0, told.1);
+    let (game, game_top) = session.bare("native-game");
+    game_top.set_fullscreen(None);
+    session.commit(&game);
+    session.draw(&game, desk.0, desk.1);
+    settle();
+    session.caught_up();
+    assert_eq!(focused_app().as_deref(), Some("native-game"));
+    let at = shown("native-game");
+    let seen = configures(&mut session, &game_top).len();
+
+    let mut peer = session.connect();
+    session.swap(&mut peer);
+    let (steam, steam_top) = session.bare("steam");
+    session.commit(&steam);
+    let told = session.configured(&steam_top);
+    session.draw(&steam, told.0, told.1);
+    session.swap(&mut peer);
+    settle();
+    session.caught_up();
+
+    assert_eq!(focused_app().as_deref(), Some("native-game"));
+    assert_eq!(shown("native-game"), at);
+    let after = configures(&mut session, &game_top);
+    for (size, states) in &after[seen..] {
+        assert_eq!(*size, desk, "{after:?}");
+        assert!(states.contains(&(State::Fullscreen as u32)), "{after:?}");
+        assert!(states.contains(&(State::Activated as u32)), "{after:?}");
+    }
+    let state = state();
+    let game = state.windows.iter().find(|w| w.app_id == "native-game");
+    assert!(game.is_some_and(|w| w.fullscreen && w.focused), "{game:?}");
+    assert!(
+        state
+            .windows
+            .iter()
+            .any(|w| w.app_id == "steam" && w.urgent)
+    );
 }
 
 /// Where the scene draws a window, which the model's rect in the state is

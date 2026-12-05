@@ -56,6 +56,7 @@ pub fn open_with(model: &mut Model, id: &str, placement: Placement) {
             app_id: format!("app.{id}"),
             pid: 100,
             size: None,
+            ..NewWindow::default()
         },
         placement,
     );

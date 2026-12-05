@@ -310,7 +310,7 @@ impl Engine {
         if self.windows.get(&id).is_none_or(|win| win.placed) {
             return;
         }
-        let (app_id, title, _) = self.facts(window);
+        let (app_id, title, x11) = self.facts(window);
         let effect = self.effect(window);
         let floating = effect.float == Some(true) || effect.overlay.is_some();
         let workspace = effect.workspace.map(|number| number.to_string());
@@ -356,6 +356,9 @@ impl Engine {
                 app_id,
                 pid: window.pid().map_or(0, i64::from),
                 size: None,
+                parent: window.parent_id().get_untracked(),
+                x11,
+                dialog: window.suggests_float().get_untracked(),
             },
             Placement {
                 workspace,

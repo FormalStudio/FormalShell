@@ -226,6 +226,15 @@ pub struct NewWindow {
     pub pid: i64,
     /// The size it asked for, for a float with no rule about its size.
     pub size: Option<(f64, f64)>,
+    /// The window it is transient for: its xdg parent, or an X11
+    /// `WM_TRANSIENT_FOR` through xwayland-satellite.
+    pub parent: Option<WinId>,
+    /// An X11 window: every one through xwayland-satellite shares one
+    /// client, so its pid is `_NET_WM_PID` and says less.
+    pub x11: bool,
+    /// The client marks it a dialog: transient, dialog-typed, or fixed in
+    /// size (min == max).
+    pub dialog: bool,
 }
 
 /// Stacking classes, bottom to top.
@@ -610,7 +619,9 @@ impl Model {
     // Windows.
 
     /// Adds a window where its placement says and gives it the focus. A
-    /// window sent to a workspace takes the view there with it.
+    /// window sent to a workspace takes the view there with it. On a
+    /// workspace a fullscreen game holds, a window not the game's own opens
+    /// behind it, urgent, and the game keeps the focus and the view.
     pub fn open(&mut self, new: NewWindow, placement: Placement) {
         if self.window(&new.id).is_some() {
             return;
@@ -622,6 +633,13 @@ impl Model {
             .filter(|id| self.workspace(id).is_some())
             .or_else(|| self.focused_workspace().map(|ws| ws.id.clone()))
             .unwrap_or_default();
+        let held = self
+            .game_on(&workspace)
+            .filter(|game| overlay.is_none() && !self.of_game(game, &new, placement.floating))
+            .cloned();
+        let view = self
+            .workspace(&workspace)
+            .map(|ws| (ws.tape.scroll, ws.zen.clone()));
         let output = self
             .workspace(&workspace)
             .map(|ws| ws.output.clone())
@@ -661,7 +679,64 @@ impl Model {
         if placement.fullscreen {
             self.set_big(&new.id, Some(Big::Fullscreen));
         }
+        if let (Some(game), Some(view)) = (held, view) {
+            self.hand_back(&workspace, &game, view);
+            if let Some(window) = self.window_mut(&new.id) {
+                window.urgent = true;
+            }
+            return;
+        }
         self.show_workspace(&workspace);
+    }
+
+    /// The fullscreen game on top and focused on a workspace its output
+    /// shows.
+    pub fn game_on(&self, workspace: &str) -> Option<&WinId> {
+        let ws = self.workspace(workspace)?;
+        let output = self.output(&ws.output)?;
+        if output.active != ws.id {
+            return None;
+        }
+        let game = self.fullscreen_on(&output.geo.name)?;
+        (ws.focused() == Some(game) && self.window(game)?.content == "game").then_some(game)
+    }
+
+    /// Whether a new window belongs to the game: transient for it, or a
+    /// float of its client or app id. An X11 float shares a client with
+    /// every other X11 window, so only one the client marks a dialog counts,
+    /// by the game's app id or `_NET_WM_PID`.
+    fn of_game(&self, game: &str, new: &NewWindow, floating: bool) -> bool {
+        if new.parent.as_deref() == Some(game) {
+            return true;
+        }
+        let Some(game) = self.window(game) else {
+            return false;
+        };
+        let kin = (!new.app_id.is_empty() && new.app_id == game.app_id)
+            || (new.pid > 0 && new.pid == game.pid);
+        floating && kin && (!new.x11 || new.dialog)
+    }
+
+    /// Gives the focus and the view back to the game a new window opened
+    /// behind.
+    fn hand_back(&mut self, workspace: &str, game: &str, (scroll, zen): (f64, Option<WinId>)) {
+        let floating = self.window(game).is_some_and(|w| w.floating);
+        let strip_w = self.strip_w(workspace);
+        let Some(ws) = self.workspace_mut(workspace) else {
+            return;
+        };
+        if floating {
+            // Under the game, the top of the other floats.
+            ws.floats.retain(|w| w != game);
+            ws.floats.push(game.to_owned());
+            ws.float_focused = true;
+        } else {
+            ws.tape.focus_window(game);
+            ws.float_focused = false;
+            ws.tape.scroll = scroll;
+            ws.tape.fit(strip_w);
+        }
+        ws.zen = zen;
     }
 
     fn default_float_rect(&self, output: &str, size: Option<(f64, f64)>) -> Rect {
