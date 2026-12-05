@@ -9,6 +9,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
     rc::Rc,
+    time::Instant,
 };
 
 use formalwm_core::{
@@ -42,6 +43,12 @@ pub struct Win {
     /// window sits on, which Wine keeps it fullscreen on only at that
     /// monitor's size.
     pub asked_output: Option<String>,
+    /// A game that left fullscreen as the focus went from it, Wine's
+    /// answer to losing the focus: still fullscreen in the model, and told
+    /// so again once it has the focus back.
+    pub left_fullscreen: bool,
+    /// When it last lost the focus.
+    pub unfocused_at: Option<Instant>,
     /// The client has drawn it: Hyprland's mapped.
     pub drawn: bool,
     /// The size its client draws and those it was told since: a buffer at
@@ -441,6 +448,14 @@ impl Engine {
             return;
         }
         let had = std::mem::replace(&mut self.asked_focus, want.clone());
+        if let Some(win) = had.as_ref().and_then(|id| self.windows.get_mut(id)) {
+            win.unfocused_at = Some(Instant::now());
+        }
+        if let Some(win) = want.as_ref().and_then(|id| self.windows.get_mut(id))
+            && std::mem::take(&mut win.left_fullscreen)
+        {
+            win.handle.fullscreen();
+        }
         match want {
             // On request: the model has decided, and the compositor's
             // order of windows nobody has used yet would refuse an older

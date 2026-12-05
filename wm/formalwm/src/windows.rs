@@ -1,6 +1,6 @@
 //! A window's frame and its way into and out of the model.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use formalwm_core::{
     geom::Rect as Box2,
@@ -12,6 +12,7 @@ use shojiwm_rs::{
     ssd::{
         WindowActivateRequestEventSnapshot, WindowDecorationModeSnapshot,
         WindowFullscreenRequestEventSnapshot, WindowMaximizeRequestEventSnapshot,
+        WindowStateRequestSourceSnapshot,
     },
 };
 
@@ -260,7 +261,12 @@ pub fn setup(signals: Signals) {
         |window, event: &WindowFullscreenRequestEventSnapshot| {
             let on = event.fullscreen;
             let output = event.output_name.clone();
-            enter(move |engine| engine.fullscreen_asked(window, on, output));
+            let client = matches!(
+                event.source,
+                WindowStateRequestSourceSnapshot::ClientCsd
+                    | WindowStateRequestSourceSnapshot::Xwayland
+            );
+            enter(move |engine| engine.fullscreen_asked(window, on, output, client));
         },
     );
     COMPOSITOR.event.on_window_maximize_request(
@@ -289,6 +295,8 @@ impl Engine {
                 held: None,
                 asked_fullscreen: false,
                 asked_output: None,
+                left_fullscreen: false,
+                unfocused_at: None,
                 drawn: false,
                 told: Vec::new(),
                 resizing: false,
@@ -872,11 +880,17 @@ impl Engine {
     }
 
     /// A client's own fullscreen request, on the output it names if any.
-    fn fullscreen_asked(&mut self, window: Window, on: bool, output: Option<String>) {
+    fn fullscreen_asked(&mut self, window: Window, on: bool, output: Option<String>, client: bool) {
         let id = window.id();
         if let Some(win) = self.windows.get_mut(&id).filter(|win| !win.placed) {
             win.asked_fullscreen = on;
             win.asked_output = output.filter(|_| on);
+            return;
+        }
+        if let Some(win) = self.windows.get_mut(&id) {
+            win.left_fullscreen = false;
+        }
+        if !on && client && self.keeps_fullscreen(window) {
             return;
         }
         if !on && self.unfullscreen_game(window) {
@@ -893,6 +907,37 @@ impl Engine {
             self.commit();
         }
         self.set_big(window, Big::Fullscreen, on);
+    }
+
+    /// Wine drops a game's fullscreen when it loses the focus, and a tile
+    /// would give it the layout's size, which it then keeps. A game that
+    /// leaves fullscreen while another window has the focus, or within a
+    /// second of losing it, keeps its monitor's rect behind them
+    /// and is made fullscreen again when it is focused; the configure
+    /// without the state is what answers Wine's request.
+    fn keeps_fullscreen(&mut self, window: Window) -> bool {
+        let id = window.id();
+        if self.model.big_of(&id) != Some(Big::Fullscreen)
+            || self.model.window(&id).is_none_or(|w| w.content != "game")
+        {
+            return false;
+        }
+        let focused = self.model.focused_window() == Some(&id);
+        let Some(win) = self.windows.get_mut(&id) else {
+            return false;
+        };
+        let lately = win
+            .unfocused_at
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(1));
+        if focused && !lately {
+            return false;
+        }
+        if focused {
+            window.fullscreen();
+        } else {
+            win.left_fullscreen = true;
+        }
+        true
     }
 
     /// Wine drops a game's fullscreen whenever its window stops covering

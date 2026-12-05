@@ -4917,6 +4917,112 @@ fn a_fullscreen_game_behind_a_tile_and_back_is_only_ever_told_its_monitor() {
     );
 }
 
+/// A game fullscreen as a tile on the desk, Steam's window a tile of
+/// another client behind it, and `window.focus` on Steam as the IPC does
+/// it: the game, behind, is told only the desk's rect in the fullscreen
+/// state. Its client leaving fullscreen while behind, as Wine does when it
+/// loses the focus, leaves it fullscreen behind Steam, and focusing it
+/// again brings it on top in the fullscreen state with no request of its
+/// own.
+#[test]
+fn a_tiled_game_behind_a_focused_tile_stays_fullscreen_and_comes_back_on_top() {
+    use xdg_toplevel::State;
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut session = desk_and_tall("fullscreen-game-tile-behind");
+    rule(
+        "steam_app_5",
+        rules::Effect {
+            content: Some("game".into()),
+            ..Default::default()
+        },
+    );
+    session.turn(|engine| {
+        engine.model.focus_output("HDMI-A-1");
+        engine.commit();
+        Ok(())
+    });
+    let mut peer = session.connect();
+    session.swap(&mut peer);
+    let (steam, steam_top) = session.bare("steam");
+    session.commit(&steam);
+    let told = session.configured(&steam_top);
+    session.draw(&steam, told.0, told.1);
+    session.swap(&mut peer);
+    settle();
+    session.caught_up();
+
+    let desk = session.output_named("HDMI-A-1");
+    let (game, game_top) = session.bare("steam_app_5");
+    game_top.set_fullscreen(Some(&desk));
+    session.commit(&game);
+    session.draw(&game, 2560, 1440);
+    settle();
+    session.caught_up();
+    let id = id_of_app("steam_app_5");
+    assert!(!look(&id).floating, "a tile");
+    assert_eq!(focused_app().as_deref(), Some("steam_app_5"));
+    let seen = configures(&mut session, &game_top).len();
+
+    let ipc_focus = |session: &mut Session, app: &str| {
+        let id = id_of_app(app);
+        session.turn(move |engine| {
+            if engine.model.focus_window(&id) {
+                engine.commit();
+            }
+            Ok(())
+        });
+        settle();
+        session.caught_up();
+    };
+    ipc_focus(&mut session, "steam");
+    assert_eq!(focused_app().as_deref(), Some("steam"));
+    let behind = configures(&mut session, &game_top);
+    for (size, states) in &behind[seen..] {
+        assert_eq!(*size, (2560, 1440), "{behind:?}");
+        assert!(states.contains(&(State::Fullscreen as u32)), "{behind:?}");
+    }
+
+    let seen = behind.len();
+    game_top.unset_fullscreen();
+    session.roundtrip();
+    settle();
+    session.caught_up();
+    assert!(!look(&id).floating, "still its column");
+    assert_eq!(
+        ask({
+            let id = id.clone();
+            move |engine| Ok(engine.model.big_of(&id))
+        })
+        .unwrap(),
+        Some(Big::Fullscreen),
+        "kept fullscreen behind"
+    );
+    let after = configures(&mut session, &game_top);
+    for (size, _) in &after[seen..] {
+        assert_eq!(*size, (2560, 1440), "{after:?}");
+    }
+
+    let seen = after.len();
+    ipc_focus(&mut session, "steam_app_5");
+    assert_eq!(focused_app().as_deref(), Some("steam_app_5"));
+    let back = configures(&mut session, &game_top);
+    let last = back.last().cloned().unwrap();
+    assert!(back.len() > seen, "told again: {back:?}");
+    assert_eq!(last.0, (2560, 1440), "{back:?}");
+    assert!(last.1.contains(&(State::Fullscreen as u32)), "{back:?}");
+    assert!(last.1.contains(&(State::Activated as u32)), "{back:?}");
+    let game_state = state()
+        .windows
+        .into_iter()
+        .find(|w| w.app_id == "steam_app_5");
+    assert!(
+        game_state.is_some_and(|w| w.fullscreen && w.focused),
+        "fullscreen on top"
+    );
+}
+
 /// A borderless game, its size fixed as Wine fixes it, leaves fullscreen of
 /// its own accord: it floats at the size it says it is in the middle of its
 /// output and is never told a tile's size. A game whose size is free tiles.
