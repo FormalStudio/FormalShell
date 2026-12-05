@@ -1090,11 +1090,19 @@ impl Owner for Toasts {
     }
 
     fn reads(&self, _: &App, topic: Topic) -> bool {
-        matches!(topic, Topic::Theme | Topic::Notifications | Topic::Activity)
+        matches!(topic, Topic::Theme | Topic::Notifications | Topic::Activity | Topic::Compositor | Topic::Config)
     }
 
-    /// A theme casts the column's shadow again.
+    /// A theme casts the column's shadow again. A game taking the screen or
+    /// leaving it takes the Activity cards down or puts them back.
     fn changed(&self, app: &mut App, topic: Topic) {
+        if matches!(topic, Topic::Compositor | Topic::Config) {
+            let quiet = crate::services::game::quiet(&app.store);
+            if quiet == app.toasts_quiet {
+                return;
+            }
+            app.toasts_quiet = quiet;
+        }
         if topic == Topic::Theme {
             app.toast_cast = None;
         }

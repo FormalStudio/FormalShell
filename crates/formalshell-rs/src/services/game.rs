@@ -1,12 +1,13 @@
 //! The game that has the screen: the focused window, fullscreen or covering
 //! its output, whose content is a game. A function over the compositor's
-//! snapshot rather than a slice of its own, read where it is needed (quiet
-//! notifications, caffeinate's holder, `game status`).
+//! snapshot rather than a slice of its own, read where it is needed (the
+//! shell keeping quiet, caffeinate's holder, `game status`).
 
 use fs_types::{Content, Window};
 use serde_json::{Value, json};
 
 use super::compositor::Snapshot;
+use crate::store::Store;
 
 pub struct Playing<'a> {
     pub window: &'a Window,
@@ -27,6 +28,15 @@ impl Playing<'_> {
     pub fn name(&self) -> &str {
         if self.window.title.is_empty() { &self.window.app_id } else { &self.window.title }
     }
+}
+
+/// A game has the screen and `notifications.quietInGames` is on: an
+/// arrival that is not critical files into pending with no toast, and no
+/// Activity group gets a card. A layer surface committing over a
+/// fullscreen game keeps the compositor off direct scanout, and the game's
+/// frames stutter for as long as it does.
+pub fn quiet(store: &Store) -> bool {
+    crate::settings::QUIET_IN_GAMES.get(&store.config) && playing(&store.compositor.snapshot).is_some()
 }
 
 /// The IPC `status` reply.
@@ -85,5 +95,16 @@ mod tests {
         assert!(playing(&snapshot(true, Content::Video, "g")).is_none(), "a fullscreen video");
         assert!(playing(&snapshot(true, Content::Game, "")).is_none(), "nothing focused");
         assert_eq!(status(&Snapshot::default()).to_string(), r#"{"playing":false,"appId":"","title":"","output":""}"#);
+    }
+
+    #[test]
+    fn quiet_needs_a_game_and_the_setting() {
+        let mut store = Store::default();
+        assert!(!quiet(&store), "no game");
+        store.compositor.snapshot = snapshot(true, Content::Game, "g");
+        assert!(quiet(&store));
+        let off = crate::services::config::Change { path: vec!["notifications".into(), "quietInGames".into()], value: Some(Value::Bool(false)) };
+        store.config.apply(crate::services::config::Diff { changes: vec![off], ..Default::default() });
+        assert!(!quiet(&store), "quietInGames off");
     }
 }

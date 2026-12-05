@@ -290,6 +290,8 @@ pub struct App {
     tip_card: Option<tooltip::Card>,
     toasts: Option<surfaces::toasts::Toasts>,
     toasts_dirty: bool,
+    /// `game::quiet` as the stack last drew.
+    toasts_quiet: bool,
     /// `column_cast` for the theme in force, dropped on a theme change.
     toast_cast: Option<f64>,
     /// `debug join`'s card, hung in the gap it opens.
@@ -414,6 +416,7 @@ impl App {
             tip_card: None,
             toasts: None,
             toasts_dirty: false,
+            toasts_quiet: false,
             toast_cast: None,
             join_preview: None,
             scrim: None,

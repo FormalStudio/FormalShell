@@ -791,7 +791,11 @@ committed outputs as JSON, which `dev/remote.sh`, `dev/vm.sh` and
   playing, a normal notify-send in the pending tier with no toast and a
   critical one toasting (`debug dump`'s `toasts`), `caffeinate status`
   holding the inhibitor for the game by its title; fullscreen unset, not
-  playing, the holder gone and a normal arrival toasting again. Then one
+  playing, the holder gone and a normal arrival toasting again. A stubbed
+  fspec rollback running with no measure under the game: in `activity
+  status` with `toasts` empty, no `toastCards` in `debug dump` and no
+  toast surface commit in 3s; fullscreen unset, its card back in both.
+  Then one
   `SimulateUserActivity` on the shell's `org.freedesktop.ScreenSaver`
   holding the inhibitor as `user activity`, the session not idle past the
   timeout, the holder gone 60s on, and the seconds from that release to

@@ -210,7 +210,7 @@ pub fn react(store: &Store, topic: Topic) -> Option<Diff> {
 }
 
 fn quiet_in_games(store: &Store) {
-    notifications::quiet_in_games(crate::settings::QUIET_IN_GAMES.get(&store.config) && game::playing(&store.compositor.snapshot).is_some());
+    notifications::quiet_in_games(game::quiet(store));
 }
 
 /// The theme's primary as the keyboard lights' wallpaper colour.

@@ -529,6 +529,30 @@ fn spawn(retry: Retry) {
     }
 }
 
+/// The groups that get a live card now: [`Activity::toasts`], none while a
+/// game keeps the shell quiet ([`super::game::quiet`]), and under Do Not
+/// Disturb the failures alone. Nothing is dismissed by a hold, so a group
+/// still running or failed has its card back once the hold ends.
+pub fn cards(store: &Store) -> Vec<&str> {
+    held(&store.activity.activity, super::game::quiet(store), store.notifications.model.dnd)
+}
+
+fn held(a: &Activity, quiet: bool, dnd: bool) -> Vec<&str> {
+    if quiet {
+        return Vec::new();
+    }
+    let groups = a.groups();
+    let failed = |source: &str| groups.iter().any(|g| g.source == source && g.state() == ItemState::Failed);
+    a.toasts().into_iter().filter(|s| !dnd || failed(s)).collect()
+}
+
+/// `activity status`: the slice, its `toasts` the cards up now.
+pub fn status(store: &Store) -> serde_json::Value {
+    let mut v = store.activity.to_json();
+    v["toasts"] = json!(cards(store));
+    v
+}
+
 /// Runs `verb` on the live group `source`. The error is the IPC reply.
 pub fn act(store: &Store, runtime: &Runtime, verb: Verb, source: &str) -> Result<Done, String> {
     let activity = &store.activity.activity;
@@ -752,6 +776,25 @@ mod tests {
         assert_eq!(v["fspec"], json!({"installed": false, "watching": true, "dir": "/run/x", "error": null}));
         assert_eq!(v["groups"], json!([]));
         assert_eq!(v["history"], json!([]));
+    }
+
+    #[test]
+    fn a_game_holds_every_card_back_until_it_ends() {
+        let op = |id: &str, source: &str, state: &str| {
+            let line = format!(
+                r#"{{"v":1,"type":"update","op":{{"id":"{id}","kind":"apply","source":"{source}","title":"Applying","started":0,"updated":0,"state":"{state}"}}}}"#
+            );
+            fspec::parse(&line).unwrap().item()
+        };
+        let mut a = Activity::default();
+        a.upsert(op("1", "fspec:apply:studio", "running"), 0);
+        a.upsert(op("2", "fspec:apply:rig", "failed"), 0);
+        assert_eq!(held(&a, false, false), ["fspec:apply:rig", "fspec:apply:studio"]);
+        assert!(held(&a, true, false).is_empty(), "a card over the game");
+        assert!(held(&a, true, true).is_empty(), "a failure over the game");
+        assert_eq!(a.groups().len(), 2, "the hold took the groups away");
+        assert_eq!(held(&a, false, true), ["fspec:apply:rig"], "DND keeps the failure alone");
+        assert_eq!(held(&a, false, false), ["fspec:apply:rig", "fspec:apply:studio"], "the cards did not come back");
     }
 
     #[test]

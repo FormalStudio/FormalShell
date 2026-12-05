@@ -577,7 +577,7 @@ paths = [
   "crates/fs-info/src/notification_icon.rs",
   "crates/formalshell-rs/src/surfaces/toasts/**",
 ]
-runs = ["--notify", "--toast-swipe", "--capture-thumb", "--notify-close", "--notify-emerge", "--center", "--activity", "--tray-overflow --sidebar", "--anim-pacing"]
+runs = ["--notify", "--toast-swipe", "--capture-thumb", "--notify-close", "--notify-emerge", "--center", "--activity", "--tray-overflow --sidebar", "--anim-pacing", "--game-quiet"]
 
 # Activity
 [[rule]]
@@ -591,7 +591,7 @@ paths = [
   "dev/fspec-activity-stub.py",
   "dev/smoke.d/sidebar_activity.sh",
 ]
-runs = ["--activity", "--launch", "--launcher-install", "--sidebar-activity"]
+runs = ["--activity", "--launch", "--launcher-install", "--sidebar-activity", "--game-quiet"]
 
 # Launch feedback, and the paths that spawn a desktop entry through it.
 [[rule]]

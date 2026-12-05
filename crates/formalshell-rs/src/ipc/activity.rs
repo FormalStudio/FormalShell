@@ -11,7 +11,7 @@ use crate::services::activity::{self, Done, Input, Verb};
 use crate::wayland::App;
 
 fn status(app: &mut App, _: &[Value]) -> Reply {
-    Ok(app.store.activity.to_json())
+    Ok(activity::status(&app.store))
 }
 
 fn seen(_: &mut App, _: &[Value]) -> Reply {

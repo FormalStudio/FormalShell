@@ -97,16 +97,10 @@ impl std::fmt::Display for Press {
     }
 }
 
-/// The Activity groups that get a card now: every `toasts()` source, held
-/// back under Do Not Disturb unless it failed.
+/// The Activity groups that get a card now (`services::activity::cards`).
 pub fn activity_groups(store: &Store) -> Vec<fs_activity::Group<'_>> {
-    let a = &store.activity.activity;
-    let cards = a.toasts();
-    let dnd = store.notifications.model.dnd;
-    a.groups()
-        .into_iter()
-        .filter(|g| cards.contains(&g.source) && (!dnd || g.state() == fs_activity::State::Failed))
-        .collect()
+    let cards = crate::services::activity::cards(store);
+    store.activity.activity.groups().into_iter().filter(|g| cards.contains(&g.source)).collect()
 }
 
 /// One card's place in the pile: notifications by arrival, an Activity
