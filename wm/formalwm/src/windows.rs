@@ -245,9 +245,12 @@ pub fn setup(signals: Signals) {
     COMPOSITOR
         .event
         .on_start_close(|window| enter(move |engine| engine.closing(window)));
-    COMPOSITOR
-        .event
-        .on_close(|window| enter(move |engine| engine.closed(window)));
+    // The lib forgets the window once its listeners return, and a turn
+    // already running puts this one off until after that.
+    COMPOSITOR.event.on_close(|window| {
+        let id = window.id();
+        enter(move |engine| engine.closed(&id));
+    });
     COMPOSITOR.event.on_focus(|window, focused| {
         if focused {
             enter(move |engine| engine.focused(window));
@@ -727,10 +730,9 @@ impl Engine {
         self.forget(&id);
     }
 
-    fn closed(&mut self, window: Window) {
-        let id = window.id();
-        self.forget(&id);
-        if let Some(win) = self.windows.remove(&id) {
+    fn closed(&mut self, id: &str) {
+        self.forget(id);
+        if let Some(win) = self.windows.remove(id) {
             win.scope.dispose();
         }
     }

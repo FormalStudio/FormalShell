@@ -1114,6 +1114,17 @@ fn workspaces_by_stack_position_and_by_neighbour() {
     assert!(model.focus_workspace_relative(1));
     assert_eq!(model.focused_workspace().unwrap().id, "6");
     assert!(!model.focus_workspace_at(12, None));
+    assert!(!model.focus_workspace_at(0, None));
+    assert!(!model.focus_workspace_at(i64::MIN, None));
+    assert_eq!(model.workspace_at("A", 1).as_deref(), Ok("1"));
+    assert_eq!(
+        model.workspace_at("A", 0),
+        Err("workspace index 0 is below 1".to_owned())
+    );
+    assert_eq!(
+        model.workspace_at("A", i64::MIN),
+        Err(format!("workspace index {} is below 1", i64::MIN))
+    );
     model.focus_workspace("1");
     assert!(!model.focus_workspace_relative(-1), "the stack ends");
 }

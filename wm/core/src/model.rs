@@ -1443,14 +1443,23 @@ impl Model {
         changed
     }
 
+    /// The `idx`-th workspace (from 1) of an output's stack.
+    pub fn workspace_at(&self, output: &str, idx: i64) -> Result<WsId, String> {
+        let index = usize::try_from(idx)
+            .ok()
+            .and_then(|idx| idx.checked_sub(1))
+            .ok_or_else(|| format!("workspace index {idx} is below 1"))?;
+        self.stack(output)
+            .get(index)
+            .map(|ws| ws.id.clone())
+            .ok_or_else(|| format!("no workspace {idx} on {output}"))
+    }
+
     /// The `idx`-th workspace (from 1) of an output's stack; the focused
     /// output's without one.
     pub fn focus_workspace_at(&mut self, idx: i64, output: Option<&str>) -> bool {
-        let output = output.unwrap_or(&self.focused_output).to_owned();
-        let Some(id) = usize::try_from(idx - 1)
-            .ok()
-            .and_then(|index| self.stack(&output).get(index).map(|ws| ws.id.clone()))
-        else {
+        let output = output.unwrap_or(&self.focused_output);
+        let Ok(id) = self.workspace_at(output, idx) else {
             return false;
         };
         self.focus_workspace(&id)
@@ -1618,7 +1627,10 @@ impl Model {
         let Some(Home::Workspace(workspace)) = self.window(id).map(|w| w.home.clone()) else {
             return false;
         };
-        let strip_w = self.strip_w(&workspace).max(1.0);
+        let strip_w = self.strip_w(&workspace);
+        if strip_w <= 0.0 {
+            return false;
+        }
         let before = self.fullscreen_windows();
         let resized = self
             .workspace_mut(&workspace)

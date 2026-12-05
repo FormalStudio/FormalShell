@@ -54,9 +54,11 @@ pub fn serve() -> Option<IpcServer> {
         &server,
         method::WORKSPACE_FOCUS_AT,
         |engine, request: proto::WorkspaceFocusAt| {
-            Ok(engine
-                .model
-                .focus_workspace_at(request.idx, request.output.as_deref()))
+            let output = request
+                .output
+                .unwrap_or_else(|| engine.model.focused_output.clone());
+            let id = engine.model.workspace_at(&output, request.idx)?;
+            Ok(engine.model.focus_workspace(&id))
         },
     );
     command(
@@ -100,16 +102,7 @@ pub fn serve() -> Option<IpcServer> {
         method::WINDOW_MOVE_TO,
         |engine, request: proto::WindowMoveTo| {
             let id = engine.resolve(&request.id)?;
-            let workspace = usize::try_from(request.idx - 1)
-                .ok()
-                .and_then(|index| {
-                    engine
-                        .model
-                        .stack(&request.output)
-                        .get(index)
-                        .map(|ws| ws.id.clone())
-                })
-                .ok_or_else(|| format!("no workspace {} on {}", request.idx, request.output))?;
+            let workspace = engine.model.workspace_at(&request.output, request.idx)?;
             Ok(engine.model.move_to_workspace(&id, &workspace, false))
         },
     );

@@ -735,7 +735,7 @@ impl Scene {
 /// it: the view's left edge is mapped instead.
 fn projected_scroll(tape: &Tape, gone: &[usize], strip_w: f64) -> f64 {
     let left = |c: usize| tape.column_left(c, strip_w);
-    let width = |c: usize| tape.columns[c].width * strip_w;
+    let width = |c: usize| (tape.columns[c].width * strip_w).max(0.0);
     let narrowed = |x: f64| {
         x - gone
             .iter()

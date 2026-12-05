@@ -1094,6 +1094,52 @@ fn a_window_closing_mid_move_leaves_the_overview_its_input() {
 }
 
 #[test]
+fn a_turn_that_panics_leaves_the_next_one_a_whole_engine() {
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut session = Session::new("panicked", HOST, &[test_display("TEST-1")]);
+    let stays = session.open("stays");
+    session.draw(&stays, 400, 300);
+    session.open("lost");
+    let lost = id_of_app("lost");
+    let put_off = Rc::new(std::cell::Cell::new(false));
+    let ran = put_off.clone();
+    let answer = ask(move |engine| -> Result<(), String> {
+        crate::engine::enter(move |_| ran.set(true));
+        engine.windows.remove(&lost);
+        panic!("a turn that fails part way");
+    });
+    assert_eq!(
+        answer,
+        Err("panicked: a turn that fails part way".to_owned())
+    );
+    assert!(!put_off.get(), "what the failed turn put off is dropped");
+    let left = ask(|engine| {
+        let ids: Vec<String> = engine
+            .model
+            .windows
+            .iter()
+            .map(|w| w.app_id.clone())
+            .collect();
+        let drawn = engine.scene.frame().len();
+        Ok((ids, drawn))
+    })
+    .unwrap();
+    assert_eq!(
+        left,
+        (vec!["stays".to_owned()], 1),
+        "the model and the scene agree"
+    );
+    let next = Rc::new(std::cell::Cell::new(false));
+    let ran = next.clone();
+    crate::engine::enter(move |_| crate::engine::enter(move |_| ran.set(true)));
+    assert!(next.get(), "the next turn runs what it puts off");
+    session.open("next");
+    assert_eq!(state().windows.len(), 2);
+}
+
+#[test]
 fn a_wheel_notch_in_the_overview_walks_one_workspace() {
     let _turn = ONE_AT_A_TIME
         .lock()

@@ -2,7 +2,14 @@
 //! model moves, the scene follows, the windows' signals are written, the
 //! socket hears about it.
 
-use std::{cell::RefCell, collections::BTreeMap, path::PathBuf, rc::Rc};
+use std::{
+    any::Any,
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::PathBuf,
+    rc::Rc,
+};
 
 use formalwm_core::{
     color::Rgba,
@@ -162,6 +169,9 @@ type Turn = Box<dyn FnOnce(&mut Engine)>;
 thread_local! {
     static ENGINE: RefCell<Option<Engine>> = const { RefCell::new(None) };
     static DEFERRED: RefCell<Vec<Turn>> = const { RefCell::new(Vec::new()) };
+    /// The panics already logged, by turn and message: one that repeats
+    /// every frame is logged the first time.
+    static PANICKED: RefCell<BTreeSet<(String, String)>> = const { RefCell::new(BTreeSet::new()) };
     /// What the output and input factories read; they run inside turns.
     static SETTINGS: RefCell<Rc<Settings>> = RefCell::new(Rc::new(Settings::default()));
 }
@@ -189,6 +199,39 @@ fn run_deferred(engine: &mut Engine) {
     }
 }
 
+/// Runs `f` and what it put off, catching a panic in either here: the
+/// lib's own guard around a listener would leave the engine half changed
+/// and the put-off turns queued to fail again in front of every turn after.
+fn guarded<F: FnOnce(&mut Engine) -> R, R>(engine: &mut Engine, f: F) -> Result<R, String> {
+    let ran = catch_unwind(AssertUnwindSafe(|| {
+        let result = f(engine);
+        run_deferred(engine);
+        result
+    }));
+    ran.map_err(|payload| {
+        DEFERRED.with(|deferred| deferred.borrow_mut().clear());
+        let message = panic_message(payload.as_ref());
+        let cause = std::any::type_name::<F>();
+        let first = PANICKED.with(|seen| {
+            seen.borrow_mut()
+                .insert((cause.to_owned(), message.clone()))
+        });
+        if first {
+            tracing::error!(%cause, %message, "a turn panicked");
+        }
+        engine.recover();
+        format!("panicked: {message}")
+    })
+}
+
+fn panic_message(payload: &(dyn Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|message| (*message).to_owned())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_default()
+}
+
 /// Runs `f` on the engine. Called from inside a turn, it runs when that
 /// turn ends.
 pub fn enter(f: impl FnOnce(&mut Engine) + 'static) {
@@ -197,8 +240,7 @@ pub fn enter(f: impl FnOnce(&mut Engine) + 'static) {
             let Some(engine) = guard.as_mut() else {
                 return;
             };
-            f(engine);
-            run_deferred(engine);
+            let _ = guarded(engine, f);
         }
         Err(_) => DEFERRED.with(|deferred| deferred.borrow_mut().push(Box::new(f))),
     });
@@ -210,9 +252,7 @@ pub fn ask<R>(f: impl FnOnce(&mut Engine) -> Result<R, String>) -> Result<R, Str
     ENGINE.with(|cell| {
         let mut guard = cell.try_borrow_mut().map_err(|_| "busy".to_owned())?;
         let engine = guard.as_mut().ok_or("not started")?;
-        let result = f(engine);
-        run_deferred(engine);
-        result
+        guarded(engine, f)?
     })
 }
 
@@ -327,6 +367,36 @@ impl Engine {
         self.kick();
         self.publish();
         self.publish_workspaces();
+    }
+
+    /// After a turn that panicked part way: the model keeps what the turn
+    /// changed of it, less the windows the compositor no longer has, and
+    /// the scene and every window are written from it again. A scene the
+    /// commit cannot get through is built anew, at rest.
+    fn recover(&mut self) {
+        let gone: Vec<String> = self
+            .model
+            .windows
+            .iter()
+            .filter(|w| !self.windows.contains_key(&w.id))
+            .map(|w| w.id.clone())
+            .collect();
+        for id in gone {
+            self.model.close(&id);
+        }
+        if catch_unwind(AssertUnwindSafe(|| self.commit())).is_ok() {
+            return;
+        }
+        self.scene = Scene::new(&self.theme.chrome.motion);
+        let rebuilt = catch_unwind(AssertUnwindSafe(|| {
+            self.scene.sync(&self.model);
+            self.scene.finish();
+            self.commit();
+        }));
+        if let Err(payload) = rebuilt {
+            let message = panic_message(payload.as_ref());
+            tracing::error!(%message, "the engine could not be written again after a panic");
+        }
     }
 
     /// Takes each window's content into the model, which the state and

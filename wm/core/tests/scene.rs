@@ -1160,3 +1160,19 @@ fn with_motion_off_nothing_ever_has_a_flow() {
         assert_eq!(scene.visual(id).unwrap().flow, Default::default(), "{id}");
     }
 }
+
+#[test]
+fn a_border_drag_on_an_output_unplugged_under_it_leaves_the_next_tile_a_place() {
+    let mut model = desk();
+    let mut scene = Scene::default();
+    open(&mut model, "a");
+    scene.sync(&model);
+    let a = on_screen(&model, "a");
+    assert!(model.resize_tile_edge("a", false, a.w + 100.0));
+    model.set_outputs(Vec::new());
+    model.resize_tile_edge("a", false, a.w + 200.0);
+    let tape = &model.workspace("1").unwrap().tape;
+    assert!(tape.columns.iter().all(|column| column.width > 0.0));
+    open_waiting(&mut model, &mut scene, "c");
+    scene.sync(&model);
+}

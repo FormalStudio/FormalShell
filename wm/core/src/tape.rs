@@ -422,6 +422,9 @@ impl Tape {
         let Some((c, _)) = self.find(id) else {
             return false;
         };
+        if strip_w <= 0.0 || !strip_w.is_finite() {
+            return false;
+        }
         if !self.held.is_some() {
             // The centring of a lone column becomes the view's, so the drag
             // can keep its edges where they are.
@@ -434,13 +437,18 @@ impl Tape {
         let start = self.column_left(c, strip_w) - self.scroll;
         let end = start + old * strip_w;
         let room = if left { start } else { strip_w - end };
-        let delta = (clamp_width(width) - old).min(room / strip_w);
+        // An edge past the view is pulled back in, but a strip that narrowed
+        // under the drag can leave less room than the column has width.
+        let width = clamp_width(width)
+            .min(old + room / strip_w)
+            .max(MIN_WIDTH.min(old));
+        let delta = width - old;
         if delta.abs() < f64::EPSILON {
             return false;
         }
         let column = &mut self.columns[c];
         column.big = None;
-        column.width = old + delta;
+        column.width = width;
         if left {
             self.scroll += delta * strip_w;
         }
@@ -643,6 +651,17 @@ mod tests {
             .iter()
             .map(|column| column.windows.join("+"))
             .collect()
+    }
+
+    #[test]
+    fn an_edge_drag_on_a_strip_with_no_width_or_no_room_keeps_a_width() {
+        let mut tape = tape(&["a"]);
+        assert!(!tape.resize_edge("a", false, 0.8, 0.0));
+        assert!(!tape.resize_edge("a", false, 0.8, -4.0));
+        assert_eq!(tape.columns[0].width, 0.5);
+        tape.scroll = -W;
+        tape.resize_edge("a", false, 0.8, 1.0);
+        assert_eq!(tape.columns[0].width, MIN_WIDTH);
     }
 
     #[test]
