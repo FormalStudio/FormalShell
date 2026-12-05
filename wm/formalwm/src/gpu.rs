@@ -62,10 +62,9 @@ pub struct OutputGpu {
     pub compositing_node: String,
 }
 
-/// What the compositor knows of a client.
+/// What the compositor made of a window's client when it connected.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Client {
-    pub pid: Option<i32>,
     pub game: bool,
     pub reason: String,
 }
@@ -75,7 +74,9 @@ pub struct Client {
 pub struct Seen {
     pub id: String,
     pub app_id: String,
-    pub pid: Option<i32>,
+    /// `None` for Xwayland under ShojiWM's own X11 window manager, whose
+    /// client it keeps no record of.
+    pub client: Option<Client>,
     pub x11: bool,
     /// `intel`, `amd`, `nvidia` or `unknown`; `None` for shared memory or
     /// no buffer yet.
@@ -105,27 +106,22 @@ pub struct Report {
     pub apps_on_discrete: Vec<String>,
 }
 
-pub fn report(
-    gpus: Vec<Gpu>,
-    outputs: Vec<OutputGpu>,
-    seen: &[Seen],
-    clients: &[Client],
-) -> Report {
+/// App ids Steam, Proton and gamescope give the windows they map.
+fn game_app_id(app_id: &str) -> bool {
+    app_id.starts_with("steam_app_") || matches!(app_id, "steam_proton" | "gamescope")
+}
+
+pub fn report(gpus: Vec<Gpu>, outputs: Vec<OutputGpu>, seen: &[Seen]) -> Report {
     let windows: Vec<WindowGpu> = seen
         .iter()
         .map(|window| {
-            let (game, reason) = if window.x11 {
-                // Every X11 client shares the satellite's one connection,
-                // which ShojiWM serves as a game.
-                (true, "drawn through xwayland-satellite".to_owned())
-            } else {
-                match clients
-                    .iter()
-                    .find(|c| c.pid.is_some() && c.pid == window.pid)
-                {
-                    Some(client) => (client.game, client.reason.clone()),
-                    None => (false, "no client of its pid".to_owned()),
-                }
+            let (game, reason) = match &window.client {
+                Some(client) => (client.game, client.reason.clone()),
+                // Xwayland renders every X11 client on the GPU ShojiWM gives
+                // games.
+                None if window.x11 => (true, "drawn through Xwayland".to_owned()),
+                None if game_app_id(&window.app_id) => (true, format!("app id {}", window.app_id)),
+                None => (false, "no client recorded".to_owned()),
             };
             WindowGpu {
                 id: window.id.clone(),
@@ -203,15 +199,6 @@ pub fn get() -> Result<Value, String> {
             compositing_node: output.compositing_node,
         })
         .collect();
-    let clients: Vec<Client> = shoji
-        .clients
-        .into_iter()
-        .map(|client| Client {
-            pid: client.pid,
-            game: client.class.as_str() == "game",
-            reason: client.reason,
-        })
-        .collect();
     let seen = ask(|engine| {
         Ok(engine
             .windows
@@ -222,13 +209,16 @@ pub fn get() -> Result<Value, String> {
                     || win.handle.app_id().get_untracked().unwrap_or_default(),
                     |w| w.app_id.clone(),
                 ),
-                pid: win.handle.pid(),
-                x11: win.handle.x11().get_untracked().is_some(),
+                client: win.handle.client_gpu().map(|client| Client {
+                    game: client.class.as_str() == "game",
+                    reason: client.reason,
+                }),
+                x11: win.handle.is_xwayland().get_untracked(),
                 buffer_gpu: win.handle.buffer_gpu().map(str::to_owned),
             })
             .collect::<Vec<_>>())
     })?;
-    serde_json::to_value(report(gpus, outputs, &seen, &clients)).map_err(|error| error.to_string())
+    serde_json::to_value(report(gpus, outputs, &seen)).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -253,26 +243,21 @@ mod tests {
         ]
     }
 
-    fn window(id: &str, pid: i32, x11: bool, buffer: Option<&str>) -> Seen {
+    fn window(id: &str, game: Option<bool>, buffer: Option<&str>) -> Seen {
         Seen {
             id: id.to_owned(),
             app_id: format!("app.{id}"),
-            pid: Some(pid),
-            x11,
+            client: game.map(|game| Client {
+                game,
+                reason: if game {
+                    "environment has SteamGameId"
+                } else {
+                    "no game marker"
+                }
+                .to_owned(),
+            }),
+            x11: false,
             buffer_gpu: buffer.map(str::to_owned),
-        }
-    }
-
-    fn client(pid: i32, game: bool) -> Client {
-        Client {
-            pid: Some(pid),
-            game,
-            reason: if game {
-                "environment has SteamGameId"
-            } else {
-                "no game marker"
-            }
-            .to_owned(),
         }
     }
 
@@ -286,28 +271,56 @@ mod tests {
 
     #[test]
     fn windows_on_the_wrong_gpu_are_picked_out() {
+        let x11 = Seen {
+            x11: true,
+            ..window("x11", None, Some("intel"))
+        };
         let seen = [
-            window("game", 10, false, Some("intel")),
-            window("fine", 11, false, Some("nvidia")),
-            window("browser", 12, false, Some("nvidia")),
-            window("editor", 13, false, Some("intel")),
-            window("x11", 99, true, Some("intel")),
-            window("shm", 14, false, None),
-            window("stranger", 15, false, Some("nvidia")),
+            window("game", Some(true), Some("intel")),
+            window("fine", Some(true), Some("nvidia")),
+            window("browser", Some(false), Some("nvidia")),
+            window("editor", Some(false), Some("intel")),
+            x11,
+            window("shm", Some(true), None),
+            window("stranger", None, Some("nvidia")),
         ];
-        let clients = [
-            client(10, true),
-            client(11, true),
-            client(12, false),
-            client(13, false),
-            client(14, true),
-        ];
-        let report = report(hybrid(), Vec::new(), &seen, &clients);
+        let report = report(hybrid(), Vec::new(), &seen);
         assert_eq!(report.games_off_discrete, ["game", "x11"]);
         assert_eq!(report.apps_on_discrete, ["browser", "stranger"]);
         let x11 = &report.windows[4];
-        assert!(x11.game && x11.reason.contains("xwayland-satellite"));
-        assert_eq!(report.windows[6].reason, "no client of its pid");
+        assert!(x11.game && x11.reason.contains("Xwayland"));
+        assert_eq!(report.windows[6].reason, "no client recorded");
+    }
+
+    #[test]
+    fn a_window_through_xwayland_satellite_is_its_clients_game() {
+        let proton = Seen {
+            app_id: "steam_app_1091500".to_owned(),
+            client: Some(Client {
+                game: true,
+                reason: "the embedded xwayland-satellite".to_owned(),
+            }),
+            ..window("proton", None, Some("nvidia"))
+        };
+        let report = report(hybrid(), Vec::new(), &[proton]);
+        assert!(report.windows[0].game);
+        assert_eq!(report.windows[0].reason, "the embedded xwayland-satellite");
+        assert!(report.apps_on_discrete.is_empty() && report.games_off_discrete.is_empty());
+    }
+
+    #[test]
+    fn with_no_client_the_app_id_tells_a_game() {
+        let steam = Seen {
+            app_id: "steam_app_1".to_owned(),
+            ..window("steam", None, Some("intel"))
+        };
+        let plain = window("plain", None, Some("nvidia"));
+        let report = report(hybrid(), Vec::new(), &[steam, plain]);
+        assert!(report.windows[0].game);
+        assert_eq!(report.windows[0].reason, "app id steam_app_1");
+        assert!(!report.windows[1].game);
+        assert_eq!(report.games_off_discrete, ["steam"]);
+        assert_eq!(report.apps_on_discrete, ["plain"]);
     }
 
     #[test]
@@ -316,26 +329,25 @@ mod tests {
             gpu("card0", "i915", Kind::Integrated, "outputs only"),
             gpu("card1", "nvidia", Kind::Discrete, "client-default"),
         ];
-        let seen = [window("browser", 12, false, Some("nvidia"))];
-        let report = report(gpus, Vec::new(), &seen, &[client(12, false)]);
+        let seen = [window("browser", Some(false), Some("nvidia"))];
+        let report = report(gpus, Vec::new(), &seen);
         assert!(report.apps_on_discrete.is_empty());
     }
 
     #[test]
     fn two_gpus_of_one_vendor_or_one_gpu_flag_nothing() {
         let seen = [
-            window("game", 10, false, Some("amd")),
-            window("app", 12, false, Some("amd")),
+            window("game", Some(true), Some("amd")),
+            window("app", Some(false), Some("amd")),
         ];
-        let clients = [client(10, true), client(12, false)];
         let amd = vec![
             gpu("card0", "amdgpu", Kind::Integrated, "client-default"),
             gpu("card1", "amdgpu", Kind::Discrete, "games"),
         ];
-        let both = report(amd, Vec::new(), &seen, &clients);
+        let both = report(amd, Vec::new(), &seen);
         assert!(both.games_off_discrete.is_empty() && both.apps_on_discrete.is_empty());
         let one = vec![gpu("card0", "i915", Kind::Integrated, "client-default")];
-        let alone = report(one, Vec::new(), &seen, &clients);
+        let alone = report(one, Vec::new(), &seen);
         assert!(alone.games_off_discrete.is_empty() && alone.apps_on_discrete.is_empty());
     }
 }

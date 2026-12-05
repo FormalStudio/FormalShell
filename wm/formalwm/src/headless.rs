@@ -1140,6 +1140,26 @@ fn a_turn_that_panics_leaves_the_next_one_a_whole_engine() {
 }
 
 #[test]
+fn a_window_names_its_client() {
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut session = Session::new("pid", HOST, &[test_display("TEST-1")]);
+    let surface = session.open("a");
+    session.draw(&surface, 400, 300);
+    session.state.refresh_window_decorations().unwrap();
+    session.roundtrip();
+    let window = state()
+        .windows
+        .into_iter()
+        .find(|w| w.app_id == "a")
+        .unwrap();
+    assert_eq!(window.pid, i64::from(std::process::id()));
+    let report = crate::gpu::get().unwrap();
+    assert_ne!(report["windows"][0]["reason"], "no client recorded");
+}
+
+#[test]
 fn a_wheel_notch_in_the_overview_walks_one_workspace() {
     let _turn = ONE_AT_A_TIME
         .lock()
