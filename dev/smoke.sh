@@ -1011,6 +1011,9 @@ output_end_json_path="$shot_dir/output-end.json"
   if [ "$rig_kind" = mac ]; then
     wm_exec_once "python3 $script_dir/vpointer.py wait 86400000"
   fi
+  # Neither rig's parent gives the nested seat a keyboard, and with none
+  # Hyprland focuses no window's keyboard, which a game's pointer lock waits on.
+  wm_exec_once "python3 $script_dir/vkeyboard.py"
   wm_exec_once "bash $shell_start_script"
 } > "$cfg"
 

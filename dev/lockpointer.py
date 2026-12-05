@@ -5,7 +5,8 @@ holds the cursor, logging every lock state change to a file.
     lockpointer.py APP_ID LOG
 
 Each line of LOG is `<monotonic ms> <event>`: `configure WxH`, `enter`,
-`leave`, `motion`, `locked`, `unlocked`, `rearm`, `release`. The lock is
+`leave`, `motion`, `focus` and `unfocus` (keyboard), `locked`, `unlocked`,
+`rearm`, `release`. The lock is
 asked for once the first configure lands; the compositor activates it
 while the pointer is over the focused window. SIGUSR1 destroys the lock and
 asks for a new one, which Hyprland activates at once while the window holds
@@ -68,6 +69,8 @@ def main(app_id, log_path):
     w.send(shm, 0, struct.pack("<Ii", pool, POOL_W * POOL_H * 4), fd=fd)
     pointer = w.new_id()
     w.send(seat, 0, struct.pack("<I", pointer))
+    keyboard = w.new_id()
+    w.send(seat, 1, struct.pack("<I", keyboard))
 
     surface = w.new_id()
     w.send(compositor, 0, struct.pack("<I", surface))
@@ -127,6 +130,8 @@ def main(app_id, log_path):
             note("enter" if op == 0 else "leave")
         elif obj == pointer and op == 2:
             note("motion")
+        elif obj == keyboard and op in (1, 2):
+            note("focus" if op == 1 else "unfocus")
         elif obj == locked_pointer and op in (0, 1):
             note("locked" if op == 0 else "unlocked")
 
