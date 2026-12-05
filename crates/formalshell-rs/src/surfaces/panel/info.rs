@@ -157,12 +157,9 @@ fn footer(v: &View) -> El {
 
     let about = v.store.about.as_ref();
     if let Some(id) = about.and_then(|a| a.os_id.clone()) {
-        // A NAME past 13 characters ("openSUSE Tumbleweed") pushes the row
-        // past the card, so it gives way to its first word.
         let name = about.and_then(|a| a.os_name.clone()).unwrap_or_default();
-        let word = if name.chars().count() > 13 { name.split_whitespace().next().unwrap_or_default().to_owned() } else { name };
         let mark = w::icon(format!("distro:{id}")).size(Type::DisplayLarge).ink(Ink::Muted);
-        parts.push(w::column(s.xs, vec![mark, w::label(word).ink(Ink::Muted)]));
+        parts.push(w::column(s.xs, vec![mark, w::label(name).ink(Ink::Muted).elide()]).width(Size::AtMost(0.25)));
     }
     w::row(s.lg, parts).fill()
 }
