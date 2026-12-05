@@ -414,6 +414,188 @@ fn a_fullscreen_tile_is_not_the_outputs_while_a_float_has_the_focus() {
     assert_eq!(model.fullscreen_on("A").map(String::as_str), Some("a"));
 }
 
+/// The size the window is laid out at.
+fn size_of(model: &formalwm_core::model::Model, id: &str) -> (f64, f64) {
+    let rect = place(model, id).rect;
+    (rect.w, rect.h)
+}
+
+fn floating() -> Placement {
+    Placement {
+        floating: true,
+        ..Placement::default()
+    }
+}
+
+#[test]
+fn a_fullscreen_column_keeps_the_output_whatever_has_the_focus() {
+    let full = Rect::new(0.0, 0.0, 1920.0, 1080.0);
+    let mut model = desk();
+    for id in ["a", "b", "c"] {
+        open(&mut model, id);
+    }
+    model.focus_window("b");
+    assert!(model.set_big("b", Some(Big::Fullscreen)));
+    assert_eq!(
+        (on_screen(&model, "b"), place(&model, "b").layer),
+        (full, Layer::Fullscreen)
+    );
+    let kept = |model: &formalwm_core::model::Model, what: &str| {
+        assert_eq!(size_of(model, "b"), (1920.0, 1080.0), "{what}");
+        assert_eq!(model.big_of("b"), Some(Big::Fullscreen), "{what}");
+    };
+
+    assert!(model.focus_column(Side::Next));
+    kept(&model, "a neighbour focused");
+    assert_eq!(place(&model, "b").layer, Layer::Tile);
+    assert_eq!(model.fullscreen_on("A"), None);
+    assert!(
+        place(&model, "c").rect.x >= place(&model, "b").rect.right(),
+        "the neighbour lies past a whole output"
+    );
+
+    open_with(&mut model, "f", floating());
+    kept(&model, "a float mapped and focused");
+    model.close("f");
+
+    model.focus_window("b");
+    open(&mut model, "d");
+    kept(&model, "a new window opened beside it");
+
+    assert!(model.set_zen(Some("a"), Some(true)));
+    kept(&model, "another window in zen");
+    assert!(model.set_zen(Some("a"), Some(false)));
+
+    model.focus_workspace("2");
+    kept(&model, "its workspace out of view");
+    model.focus_workspace("1");
+    kept(&model, "its workspace back");
+
+    model.focus_window("b");
+    assert_eq!(
+        (on_screen(&model, "b"), place(&model, "b").layer),
+        (full, Layer::Fullscreen)
+    );
+    assert_eq!(model.fullscreen_on("A").map(String::as_str), Some("b"));
+    assert!(model.take_unfullscreen().is_empty());
+}
+
+#[test]
+fn a_fullscreen_float_keeps_the_output_under_a_focused_tile() {
+    let full = Rect::new(0.0, 0.0, 1920.0, 1080.0);
+    let mut model = desk();
+    open(&mut model, "tile");
+    open_with(&mut model, "game", floating());
+    assert!(model.set_big("game", Some(Big::Fullscreen)));
+    assert_eq!(model.fullscreen_on("A").map(String::as_str), Some("game"));
+
+    model.focus_window("tile");
+    let game = place(&model, "game");
+    assert_eq!((game.rect, game.layer), (full, Layer::Behind));
+    assert_eq!(model.big_of("game"), Some(Big::Fullscreen));
+    assert_eq!(model.fullscreen_on("A"), None);
+
+    open_with(&mut model, "helper", floating());
+    let game = place(&model, "game");
+    assert_eq!(
+        (game.rect, game.layer),
+        (full, Layer::Float),
+        "under the focused float"
+    );
+
+    model.focus_window("game");
+    let game = place(&model, "game");
+    assert_eq!((game.rect, game.layer), (full, Layer::Fullscreen));
+    assert_eq!(model.fullscreen_on("A").map(String::as_str), Some("game"));
+    assert!(model.take_unfullscreen().is_empty());
+}
+
+#[test]
+fn a_fullscreen_window_keeps_it_on_another_workspace_and_beside_a_new_stacked_tile() {
+    let mut model = desk();
+    open(&mut model, "a");
+    open(&mut model, "b");
+    assert!(model.set_big("b", Some(Big::Fullscreen)));
+    assert!(model.move_to_workspace("b", "2", false));
+    assert_eq!(model.big_of("b"), Some(Big::Fullscreen));
+    assert_eq!(size_of(&model, "b"), (1920.0, 1080.0));
+
+    let mut geo = output("A", 0.0, 1920.0, 1080.0);
+    geo.stack = true;
+    model.set_outputs(vec![geo]);
+    model.focus_workspace("3");
+    open(&mut model, "c");
+    assert!(model.set_big("c", Some(Big::Fullscreen)));
+    open(&mut model, "d");
+    assert_eq!(model.big_of("c"), Some(Big::Fullscreen));
+    assert_eq!(size_of(&model, "c"), (1920.0, 1080.0));
+    assert_eq!(
+        (place(&model, "c").column, place(&model, "d").column),
+        (0, 1)
+    );
+    assert!(model.take_unfullscreen().is_empty());
+}
+
+#[test]
+fn a_path_that_resizes_a_fullscreen_window_tells_its_client() {
+    type Op = fn(&mut formalwm_core::model::Model);
+    let paths: [(&str, Op); 10] = [
+        ("width", |m| {
+            m.set_column_width(0.5);
+        }),
+        ("resize", |m| {
+            m.resize_column(-0.1);
+        }),
+        ("cycle", |m| {
+            m.cycle_column_width();
+        }),
+        ("consume", |m| {
+            m.consume_or_expel(Side::Prev);
+        }),
+        ("lift", |m| {
+            m.lift("b");
+        }),
+        ("zen", |m| {
+            m.set_zen(Some("b"), Some(true));
+        }),
+        ("float", |m| {
+            m.set_floating("b", Some(true));
+        }),
+        ("maximize", |m| {
+            m.toggle_big("b", Big::Maximized);
+        }),
+        ("park", |m| {
+            m.park("b", "scratch");
+        }),
+        ("swap across workspaces", |m| {
+            m.focus_workspace("2");
+            open(m, "c");
+            m.swap("b", "c");
+        }),
+    ];
+    for (what, op) in paths {
+        let mut model = desk();
+        open(&mut model, "a");
+        open(&mut model, "b");
+        assert!(model.set_big("b", Some(Big::Fullscreen)));
+        op(&mut model);
+        assert_ne!(model.big_of("b"), Some(Big::Fullscreen), "{what}");
+        assert_eq!(model.take_unfullscreen(), ["b"], "{what}");
+        assert!(model.take_unfullscreen().is_empty(), "{what}: told once");
+    }
+
+    // A fullscreen float made a tile, and one that closes, tells nobody.
+    let mut model = desk();
+    open(&mut model, "a");
+    open_with(&mut model, "g", floating());
+    assert!(model.set_big("g", Some(Big::Fullscreen)));
+    assert!(model.set_floating("g", Some(false)));
+    assert_eq!(model.take_unfullscreen(), ["g"]);
+    assert!(model.set_big("g", Some(Big::Fullscreen)));
+    model.close("g");
+    assert!(model.take_unfullscreen().is_empty());
+}
+
 #[test]
 fn a_tile_dragged_by_an_edge_moves_that_edge_only() {
     let mut model = desk();
@@ -1094,7 +1276,12 @@ fn a_zen_or_big_window_that_changes_workspace_leaves_no_mark_behind() {
 
     assert!(model.set_big("a", Some(Big::Fullscreen)));
     assert!(model.move_column("a", Some("b")));
-    assert_eq!(model.workspace("1").unwrap().big, None);
+    assert_eq!(
+        model.big_of("a"),
+        Some(Big::Fullscreen),
+        "fullscreen goes with it"
+    );
+    assert!(model.take_unfullscreen().is_empty());
     model.close("a");
     assert_eq!(model.workspace("1").unwrap().focused(), None);
 }

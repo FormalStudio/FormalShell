@@ -14,7 +14,7 @@ use std::{
 use formalwm_core::{
     geom::Rect as Box2,
     model::OutputGeo,
-    settings::{Accel, ModeChoice, OutputFacts, Pointer, Settings, Touchpad},
+    settings::{Accel, ModeChoice, OutputFacts, OutputSettings, Pointer, Settings, Touchpad},
 };
 use fs_wm_proto::{self as proto, event};
 use serde_json::json;
@@ -58,6 +58,9 @@ thread_local! {
     /// By output, the content of the window fullscreen on it as of the
     /// last turn, empty when nothing names it.
     static FULLSCREEN: RefCell<BTreeMap<String, String>> = const { RefCell::new(BTreeMap::new()) };
+    /// By output, the settings entry it matched when its VRR was last
+    /// asked for, which a change of fullscreen is read against.
+    static VRR: RefCell<BTreeMap<String, OutputSettings>> = const { RefCell::new(BTreeMap::new()) };
     /// The ext-workspace model as of the last turn; its factory runs inside
     /// turns and cannot read the engine.
     static WORKSPACES: RefCell<RuntimeWorkspaceConfigUpdate> = RefCell::new(RuntimeWorkspaceConfigUpdate::default());
@@ -198,20 +201,19 @@ pub fn remove_output(name: &str) -> Result<(), String> {
 }
 
 /// Each turn's fullscreen windows, which `vrr` 2 and 3 and the pacing
-/// follow.
+/// follow. The outputs are configured again only when one's VRR turns:
+/// a configure can take a modeset.
 pub fn set_fullscreen(now: BTreeMap<String, String>) {
-    let changed = FULLSCREEN.with(|last| {
-        let mut last = last.borrow_mut();
-        let changed = *last != now;
-        *last = now;
-        changed
+    let last = FULLSCREEN.with(|last| std::mem::replace(&mut *last.borrow_mut(), now.clone()));
+    let turns = VRR.with(|entries| {
+        entries.borrow().iter().any(|(name, entry)| {
+            let on = |fullscreen: &BTreeMap<String, String>| {
+                entry.wants_vrr(fullscreen.get(name).map(String::as_str))
+            };
+            on(&last) != on(&now)
+        })
     });
-    if changed
-        && engine::settings()
-            .outputs
-            .iter()
-            .any(|output| output.vrr >= 2)
-    {
+    if turns {
         COMPOSITOR.output.reconfigure();
     }
 }
@@ -220,9 +222,15 @@ pub fn set_fullscreen(now: BTreeMap<String, String>) {
 /// core keeps it off on a connector that cannot do it.
 pub fn wants_vrr(output: &WaylandOutputSnapshot) -> bool {
     let fullscreen = FULLSCREEN.with(|last| last.borrow().get(&output.name).cloned());
-    engine::settings()
-        .output_for(&facts(output))
-        .is_some_and(|entry| entry.wants_vrr(fullscreen.as_deref()))
+    let entry = engine::settings().output_for(&facts(output)).cloned();
+    let wants = entry
+        .as_ref()
+        .is_some_and(|entry| entry.wants_vrr(fullscreen.as_deref()));
+    VRR.with(|entries| match entry {
+        Some(entry) => entries.borrow_mut().insert(output.name.clone(), entry),
+        None => entries.borrow_mut().remove(&output.name),
+    });
+    wants
 }
 
 fn facts(output: &WaylandOutputSnapshot) -> OutputFacts<'_> {

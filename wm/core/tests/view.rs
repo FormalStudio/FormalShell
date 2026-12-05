@@ -104,7 +104,7 @@ fn zen_fullscreen_urgency_and_the_shown_overlay() {
     assert_eq!(published.workspaces[0].zen.as_deref(), Some("a"));
     assert!(
         !published.windows.iter().any(|w| w.fullscreen),
-        "zen ends fullscreen"
+        "zen is over the fullscreen window"
     );
 }
 

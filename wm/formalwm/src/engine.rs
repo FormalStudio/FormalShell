@@ -6,7 +6,7 @@ use std::{cell::RefCell, collections::BTreeMap, path::PathBuf, rc::Rc};
 
 use formalwm_core::{
     color::Rgba,
-    model::{Layer, Model, WorkspaceSpec},
+    model::{Big, Layer, Model, WorkspaceSpec},
     motion::Clocks,
     pip::{Side, Tab},
     rules,
@@ -294,14 +294,15 @@ fn content_of(win: &Win) -> String {
 
 fn z_of(layer: Layer, order: usize) -> i32 {
     let rank = match layer {
-        Layer::Tile => 0,
-        Layer::Maximized => 1,
-        Layer::Zen => 2,
-        Layer::Float => 3,
-        Layer::Pinned => 4,
-        Layer::Fullscreen => 5,
-        Layer::Overlay => 6,
-        Layer::Pip => 7,
+        Layer::Behind => 0,
+        Layer::Tile => 1,
+        Layer::Maximized => 2,
+        Layer::Zen => 3,
+        Layer::Float => 4,
+        Layer::Pinned => 5,
+        Layer::Fullscreen => 6,
+        Layer::Overlay => 7,
+        Layer::Pip => 8,
     };
     rank * 100_000 + order.min(99_999) as i32
 }
@@ -309,6 +310,13 @@ fn z_of(layer: Layer, order: usize) -> i32 {
 impl Engine {
     /// After the model changed: everything that follows from it.
     pub fn commit(&mut self) {
+        // Before the new size is written, so the state change can ride
+        // with it.
+        for id in self.model.take_unfullscreen() {
+            if let Some(win) = self.windows.get(&id) {
+                win.handle.unfullscreen();
+            }
+        }
         self.scene.sync(&self.model);
         self.overview
             .progress
@@ -420,10 +428,13 @@ impl Engine {
     /// The size the client is told, if any.
     fn write(&self, win: &Win, visual: &Visual) -> Option<(f64, f64)> {
         let window = win.handle;
-        window.state(&windows::TILED).set(matches!(
-            visual.layer,
-            Layer::Tile | Layer::Maximized | Layer::Zen
-        ));
+        let big = self.model.big_of(&visual.id);
+        // Fullscreen is the window's, whatever is over it: the client is
+        // never told a tiled edge, a size of its own or a frame then.
+        let full = big == Some(Big::Fullscreen);
+        window
+            .state(&windows::TILED)
+            .set(!full && matches!(visual.layer, Layer::Tile | Layer::Maximized | Layer::Zen));
         // The core's first configure carries the rect's size whatever FORCE
         // says; no size at all is what lets the client pick its own.
         if !win.sized {
@@ -440,8 +451,7 @@ impl Engine {
         let float = matches!(visual.layer, Layer::Float | Layer::Pinned);
         window
             .state(&windows::FORCE)
-            .set(!pip && (!float || win.effect.size.is_some()));
-        let full = visual.layer == Layer::Fullscreen;
+            .set(!pip && (!float || win.effect.size.is_some() || big.is_some()));
         let grow = if full { 0.0 } else { self.frame_of(&visual.id) };
         let (w, h) = visual.size;
         window

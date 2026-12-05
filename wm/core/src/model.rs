@@ -93,8 +93,6 @@ pub struct Workspace {
     pub floats: Vec<WinId>,
     /// The top float has the focus, not the tape.
     pub float_focused: bool,
-    /// A float made big. A tile's is its column's, in the tape.
-    pub big: Option<(WinId, Big)>,
     pub zen: Option<WinId>,
 }
 
@@ -110,7 +108,6 @@ impl Workspace {
             tape: Tape::default(),
             floats: Vec::new(),
             float_focused: false,
-            big: None,
             zen: None,
         }
     }
@@ -147,7 +144,6 @@ impl Workspace {
         self.tape.windows().chain(self.floats.iter())
     }
 
-    /// Forgets the zen and big marks of a window that is leaving.
     /// The tape's focused column when it is big and on top: no zen window
     /// and no float has the focus.
     fn active_big(&self) -> Option<(usize, Big)> {
@@ -158,10 +154,8 @@ impl Workspace {
         column.big.map(|big| (self.tape.focus, big))
     }
 
+    /// Forgets the zen mark of a window that is leaving.
     fn unmark(&mut self, id: &str) {
-        if self.big.as_ref().is_some_and(|(big, _)| big == id) {
-            self.big = None;
-        }
         if self.zen.as_deref() == Some(id) {
             self.zen = None;
         }
@@ -205,6 +199,9 @@ pub struct WindowRec {
     pub content: String,
     /// The most the client will draw, 0 on an axis it leaves free.
     pub max_size: Option<(f64, f64)>,
+    /// A float's maximize or fullscreen. A tile's is its column's, in the
+    /// tape.
+    pub big: Option<Big>,
 }
 
 /// Where a new window goes, the window rules already applied.
@@ -234,6 +231,8 @@ pub struct NewWindow {
 /// Stacking classes, bottom to top.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Layer {
+    /// A big float while a tile has the focus.
+    Behind,
     Tile,
     Maximized,
     Zen,
@@ -307,6 +306,9 @@ pub struct Model {
     typing: Option<String>,
     /// Where `workspace previous` goes.
     pub previous_workspace: Option<WsId>,
+    /// Windows whose fullscreen the model ended, for their clients to be
+    /// told: a fullscreen window changes size only with its client's say.
+    unfullscreen: Vec<WinId>,
     /// What an output that went was showing, for when it returns.
     shown: BTreeMap<String, WsId>,
     next_dynamic: u32,
@@ -649,6 +651,7 @@ impl Model {
             urgent: false,
             content: String::new(),
             max_size: None,
+            big: None,
         });
         if let Some(name) = overlay {
             self.overlay_mut(&name).windows.push(new.id);
@@ -718,10 +721,14 @@ impl Model {
         } else {
             // A stacking output puts it under the focused tile, or at the
             // bottom of the last column when the focus is elsewhere.
-            let into = (stack && !ws.tape.is_empty()).then(|| match column {
-                None => (ws.tape.focus, ws.tape.columns[ws.tape.focus].row + 1),
-                Some(_) => (ws.tape.columns.len() - 1, usize::MAX),
-            });
+            // A big column holds its window alone: the new one opens
+            // beside it.
+            let into = (stack && !ws.tape.is_empty())
+                .then(|| match column {
+                    None => (ws.tape.focus, ws.tape.columns[ws.tape.focus].row + 1),
+                    Some(_) => (ws.tape.columns.len() - 1, usize::MAX),
+                })
+                .filter(|(column, _)| ws.tape.columns[*column].big.is_none());
             match (into, column) {
                 (Some((column, row)), _) => ws.tape.insert_into(column, row, id.to_owned()),
                 (None, Some(column)) => ws.tape.insert_at(column, id.to_owned(), width),
@@ -729,7 +736,6 @@ impl Model {
             }
             ws.tape.fit(strip_w);
             ws.float_focused = false;
-            ws.big = None;
             ws.follow_zen();
         }
         if let Some(window) = self.window_mut(id) {
@@ -877,9 +883,6 @@ impl Model {
                     ws.tape.focus_window(id);
                     ws.tape.fit(strip_w);
                     ws.float_focused = false;
-                    if ws.big.as_ref().is_some_and(|(big, _)| big != id) {
-                        ws.big = None;
-                    }
                     ws.follow_zen();
                 }
                 let output = ws.output.clone();
@@ -965,11 +968,13 @@ impl Model {
             .and_then(|ws| self.output(&ws.output))
             .map_or(Rect::default(), |o| o.geo.rect);
         let column = self.new_column(&workspace, id);
+        let before = self.fullscreen_windows();
         self.detach(id);
         if let Some(window) = self.window_mut(id) {
             window.floating = floating;
             window.pinned &= floating;
             window.pip &= floating;
+            window.big = None;
             if let (true, Some(tile)) = (floating, tiled) {
                 let (mut w, mut h) = (window.float_rect.w, window.float_rect.h);
                 // A float the size of its tile would not be seen to float.
@@ -985,6 +990,7 @@ impl Model {
         if floating && tiled.is_some() {
             self.fit_float(id);
         }
+        self.unfullscreened(before);
         true
     }
 
@@ -1038,6 +1044,7 @@ impl Model {
         let (Home::Workspace(workspace), floating) = (window.home.clone(), window.floating) else {
             return false;
         };
+        let was = window.big;
         let strip_w = self.strip_w(&workspace);
         let wide = self
             .workspace(&workspace)
@@ -1057,29 +1064,29 @@ impl Model {
             ws.tape.fit(strip_w);
             return true;
         }
-        let next = big.map(|big| (id.to_owned(), big));
-        if ws.big == next || (big.is_none() && ws.big.as_ref().is_none_or(|(w, _)| w != id)) {
+        if was == big {
             return false;
         }
-        ws.big = next;
         if big.is_some() {
             ws.zen = None;
-            ws.tape.focus_window(id);
-            if ws.floats.iter().any(|w| w == id) {
-                raise(&mut ws.floats, id);
-                ws.float_focused = true;
-            } else {
-                ws.float_focused = false;
-            }
+            raise(&mut ws.floats, id);
+            ws.float_focused = true;
+        }
+        if let Some(window) = self.window_mut(id) {
+            window.big = big;
         }
         true
     }
 
-    /// The window fullscreen on the workspace an output shows: a float, or
-    /// the tape's focused column while it is on top.
+    /// The window fullscreen and on top on the workspace an output shows:
+    /// a float with the focus, or the tape's focused column while it is on
+    /// top. One under another window is still fullscreen, but not this.
     pub fn fullscreen_on(&self, output: &str) -> Option<&WinId> {
         let workspace = self.workspace(&self.output(output)?.active)?;
-        if let Some((id, Big::Fullscreen)) = &workspace.big {
+        if let Some(id) = workspace.focused().filter(|id| {
+            self.window(id)
+                .is_some_and(|w| w.floating && w.big == Some(Big::Fullscreen))
+        }) {
             return Some(id);
         }
         match workspace.active_big()? {
@@ -1096,21 +1103,52 @@ impl Model {
     }
 
     pub fn big_of(&self, id: &str) -> Option<Big> {
-        let Home::Workspace(workspace) = &self.window(id)?.home else {
+        let window = self.window(id)?;
+        let Home::Workspace(workspace) = &window.home else {
             return None;
         };
-        let ws = self.workspace(workspace)?;
-        ws.tape.big_of(id).or_else(|| {
-            ws.big
-                .as_ref()
-                .filter(|(big, _)| big == id)
-                .map(|(_, kind)| *kind)
-        })
+        if window.floating {
+            return window.big;
+        }
+        self.workspace(workspace)?.tape.big_of(id)
     }
 
+    /// The model's own toggle, the maximize bind's: one that takes a
+    /// fullscreen window out of it tells its client.
     pub fn toggle_big(&mut self, id: &str, kind: Big) -> bool {
+        let before = self.fullscreen_windows();
         let next = (self.big_of(id) != Some(kind)).then_some(kind);
-        self.set_big(id, next)
+        let changed = self.set_big(id, next);
+        self.unfullscreened(before);
+        changed
+    }
+
+    /// Every window that is fullscreen, on top or not.
+    fn fullscreen_windows(&self) -> Vec<WinId> {
+        self.windows
+            .iter()
+            .filter(|w| self.big_of(&w.id) == Some(Big::Fullscreen))
+            .map(|w| w.id.clone())
+            .collect()
+    }
+
+    /// Queues for their clients the windows of `before` that are still
+    /// here and fullscreen no more.
+    fn unfullscreened(&mut self, before: Vec<WinId>) {
+        for id in before {
+            if self.window(&id).is_some()
+                && self.big_of(&id) != Some(Big::Fullscreen)
+                && !self.unfullscreen.contains(&id)
+            {
+                self.unfullscreen.push(id);
+            }
+        }
+    }
+
+    /// The windows whose fullscreen the model ended since the last call,
+    /// for the engine to tell their clients.
+    pub fn take_unfullscreen(&mut self) -> Vec<WinId> {
+        std::mem::take(&mut self.unfullscreen)
     }
 
     /// Hyprland's `fitBoxInWorkArea` for a float that moved: at the same
@@ -1175,7 +1213,8 @@ impl Model {
     }
 
     /// Sends a window to a workspace. `follow` takes the view with it;
-    /// without it the focus stays where it was.
+    /// without it the focus stays where it was. A maximized or fullscreen
+    /// window stays so, at the size of the output it lands on.
     pub fn move_to_workspace(&mut self, id: &str, workspace: &str, follow: bool) -> bool {
         let Some(window) = self.window(id) else {
             return false;
@@ -1189,6 +1228,7 @@ impl Model {
             self.output_of(id),
             self.workspace(workspace).map(|ws| ws.output.clone()),
         );
+        let big = self.big_of(id);
         self.detach(id);
         if let Some(window) = self.window_mut(id) {
             if matches!(window.home, Home::Overlay(_)) {
@@ -1201,6 +1241,9 @@ impl Model {
         if self.window(id).is_some_and(|w| w.floating && !w.pinned) {
             self.fit_float(id);
         }
+        if big.is_some() {
+            self.set_big(id, big);
+        }
         if follow {
             self.show_workspace(workspace);
         }
@@ -1208,8 +1251,16 @@ impl Model {
         true
     }
 
-    /// Swaps two tiled windows' slots, across workspaces too.
+    /// Swaps two tiled windows' slots, across workspaces too. Across them
+    /// a big window takes the other's slot as it is and is big no more.
     pub fn swap(&mut self, a: &str, b: &str) -> bool {
+        let before = self.fullscreen_windows();
+        let swapped = self.swap_slots(a, b);
+        self.unfullscreened(before);
+        swapped
+    }
+
+    fn swap_slots(&mut self, a: &str, b: &str) -> bool {
         let home = |model: &Model, id: &str| match model.window(id).map(|w| (&w.home, w.floating)) {
             Some((Home::Workspace(ws), false)) => Some(ws.clone()),
             _ => None,
@@ -1281,10 +1332,7 @@ impl Model {
         let Some((index, _)) = source.tape.find(id) else {
             return false;
         };
-        let mut column = source.tape.take_column(index);
-        if column.big.take().is_some() {
-            column.width = column.restore;
-        }
+        let column = source.tape.take_column(index);
         for window in &column.windows {
             source.unmark(window);
         }
@@ -1307,6 +1355,10 @@ impl Model {
                 None => target.tape.focus = at,
             }
             target.tape.fit(strip_to);
+        }
+        // A big column stays big, at its new output's width.
+        if let Some(index) = self.workspaces.iter().position(|ws| ws.id == to) {
+            self.rewiden(index);
         }
         for window in moved {
             if let Some(window) = self.window_mut(&window) {
@@ -1346,16 +1398,19 @@ impl Model {
         if self.window(id).is_none() {
             return false;
         }
+        let before = self.fullscreen_windows();
         self.detach(id);
         if let Some(window) = self.window_mut(id) {
             window.floating = true;
             window.pinned = false;
             window.pip = false;
+            window.big = None;
             window.home = Home::Overlay(overlay.to_owned());
         }
         let overlay = self.overlay_mut(overlay);
         overlay.windows.push(id.to_owned());
         overlay.shown_on = None;
+        self.unfullscreened(before);
         self.collect();
         true
     }
@@ -1490,7 +1545,21 @@ impl Model {
     /// binds, Hyprland's `movefocus`, which leave a float for the tape).
     /// Only a bind that moves the focus (`in_zen`) runs on a tape that zen
     /// holds, and zen goes with it.
+    /// A bind that resizes a fullscreen column, or takes it into another,
+    /// ends its fullscreen.
     fn tape_op(
+        &mut self,
+        from_float: bool,
+        in_zen: bool,
+        op: impl FnOnce(&mut Tape, &Options) -> bool,
+    ) -> bool {
+        let before = self.fullscreen_windows();
+        let changed = self.on_tape(from_float, in_zen, op);
+        self.unfullscreened(before);
+        changed
+    }
+
+    fn on_tape(
         &mut self,
         from_float: bool,
         in_zen: bool,
@@ -1511,12 +1580,6 @@ impl Model {
         }
         let was_floating = std::mem::take(&mut ws.float_focused);
         let changed = op(&mut ws.tape, &options);
-        if changed {
-            let focused = ws.tape.focused().cloned();
-            if ws.big.as_ref().map(|(big, _)| big) != focused.as_ref() {
-                ws.big = None;
-            }
-        }
         ws.tape.fit(strip_w);
         ws.follow_zen();
         changed || taken || (was_floating && !ws.tape.is_empty())
@@ -1556,8 +1619,12 @@ impl Model {
             return false;
         };
         let strip_w = self.strip_w(&workspace).max(1.0);
-        self.workspace_mut(&workspace)
-            .is_some_and(|ws| ws.tape.resize_edge(id, left, column_px / strip_w, strip_w))
+        let before = self.fullscreen_windows();
+        let resized = self
+            .workspace_mut(&workspace)
+            .is_some_and(|ws| ws.tape.resize_edge(id, left, column_px / strip_w, strip_w));
+        self.unfullscreened(before);
+        resized
     }
 
     /// The border drag of `id` let go; see `Tape::release`.
@@ -1642,8 +1709,17 @@ impl Model {
 
     // Zen.
 
-    /// `id` absent means the focused window, `on` absent toggles.
+    /// `id` absent means the focused window, `on` absent toggles. The
+    /// window taking zen leaves its maximize or fullscreen; any other keeps
+    /// its own.
     pub fn set_zen(&mut self, id: Option<&str>, on: Option<bool>) -> bool {
+        let before = self.fullscreen_windows();
+        let changed = self.zen(id, on);
+        self.unfullscreened(before);
+        changed
+    }
+
+    fn zen(&mut self, id: Option<&str>, on: Option<bool>) -> bool {
         let Some(id) = id
             .map(str::to_owned)
             .or_else(|| self.focused_window().cloned())
@@ -1663,7 +1739,6 @@ impl Model {
         }
         if on {
             ws.zen = Some(id.clone());
-            ws.big = None;
             ws.tape.set_big(&id, None, 1.0);
             if floating {
                 raise(&mut ws.floats, &id);
@@ -1671,6 +1746,9 @@ impl Model {
             } else {
                 ws.tape.focus_window(&id);
                 ws.float_focused = false;
+            }
+            if let Some(window) = self.window_mut(&id) {
+                window.big = None;
             }
         } else if ws.zen.as_deref() == Some(&id) {
             ws.zen = None;
@@ -1681,8 +1759,15 @@ impl Model {
     // Dragging a window.
 
     /// Lifts a tiled window out of its tape; it floats under the pointer
-    /// until it is dropped.
+    /// until it is dropped, and a fullscreen one is fullscreen no more.
     pub fn lift(&mut self, id: &str) -> Option<Lifted> {
+        let before = self.fullscreen_windows();
+        let lifted = self.take_tile(id);
+        self.unfullscreened(before);
+        lifted
+    }
+
+    fn take_tile(&mut self, id: &str) -> Option<Lifted> {
         let window = self.window(id)?;
         let Home::Workspace(workspace) = window.home.clone() else {
             return None;
@@ -1699,9 +1784,6 @@ impl Model {
         let alone = ws.tape.columns[column].windows.len() == 1;
         let width = ws.tape.remove(id)?;
         ws.tape.fit(strip_w);
-        if ws.big.as_ref().is_some_and(|(big, _)| big == id) {
-            ws.big = None;
-        }
         Some(Lifted {
             id: id.to_owned(),
             workspace,
@@ -1731,7 +1813,6 @@ impl Model {
         ws.tape.insert_at(index, lifted.id.clone(), lifted.width);
         ws.tape.fit(strip_w);
         ws.float_focused = false;
-        ws.big = None;
         if let Some(window) = self.window_mut(&lifted.id) {
             window.home = Home::Workspace(workspace.to_owned());
         }
@@ -1825,6 +1906,19 @@ impl Model {
                 place.column = cell.column as i32;
                 place.row = cell.row as i32;
                 place.scrolls = true;
+                let left = ws.tape.column_left(cell.column, strip.w);
+                let big = ws.tape.columns[cell.column].big;
+                let on_top = ws.active_big().is_some_and(|(c, _)| c == cell.column);
+                // The output from the column's left edge, on top or not: only
+                // its client changes a fullscreen window's size. The tape
+                // moves it out of view as it moves any column.
+                let full = big == Some(Big::Fullscreen);
+                if full {
+                    place.rect = output.geo.rect.translate(left, 0.0);
+                    if on_top {
+                        place.layer = Layer::Fullscreen;
+                    }
+                }
                 if ws.zen.as_ref() == Some(&cell.id) {
                     place.rect = zen_rect;
                     place.layer = Layer::Zen;
@@ -1843,21 +1937,18 @@ impl Model {
                         None if cell.rect.center().0 < view_centre => (-w, 0.0),
                         None => (w, 0.0),
                     };
-                    place.rect = rect.translate(dx, dy);
-                } else if let Some(kind) = ws.tape.columns[cell.column].big {
+                    place.rect = place.rect.translate(dx, dy);
+                } else if big == Some(Big::Maximized) {
                     // In the tape, from the column's left edge: what the
-                    // layers leave, or the output, while it has the focus;
-                    // a column of that height between its gaps otherwise.
-                    let left = ws.tape.column_left(cell.column, strip.w);
-                    let on_top = ws.active_big().is_some_and(|(c, _)| c == cell.column);
-                    let (area, layer) = match kind {
-                        Big::Maximized => (maximized, Layer::Maximized),
-                        Big::Fullscreen => (output.geo.rect, Layer::Fullscreen),
-                    };
+                    // layers leave while it has the focus, a column of that
+                    // height between its gaps otherwise.
                     (place.rect, place.layer) = if on_top {
-                        (area.translate(left, 0.0), layer)
+                        (maximized.translate(left, 0.0), Layer::Maximized)
                     } else {
-                        (Rect::new(rect.x, area.y, rect.w, area.h), Layer::Tile)
+                        (
+                            Rect::new(rect.x, maximized.y, rect.w, maximized.h),
+                            Layer::Tile,
+                        )
                     };
                 }
                 // Hyprland leaves size limits off tiles and centres a surface
@@ -1869,7 +1960,7 @@ impl Model {
                 if let Some((w, h)) = self
                     .window(&cell.id)
                     .and_then(|win| win.max_size)
-                    .filter(|_| place.layer != Layer::Fullscreen)
+                    .filter(|_| !full)
                 {
                     let (cx, cy) = place.rect.center();
                     let w = if w > 0.0 {
@@ -1904,13 +1995,20 @@ impl Model {
                 if ws.zen.as_ref() == Some(id) {
                     place.rect = zen_rect;
                     place.layer = Layer::Zen;
-                } else if let Some((big, kind)) = &ws.big
-                    && big == id
-                {
-                    (place.rect, place.layer) = match kind {
+                } else if let Some(kind) = window.big {
+                    // Big as long as it is so: with the focus on top, under
+                    // a focused float among the floats, under the tape while
+                    // a tile has the focus.
+                    let (area, top) = match kind {
                         Big::Maximized => (maximized, Layer::Maximized),
                         Big::Fullscreen => (output.geo.rect, Layer::Fullscreen),
                     };
+                    place.rect = area;
+                    if ws.focused() == Some(id) {
+                        place.layer = top;
+                    } else if !ws.float_focused {
+                        place.layer = Layer::Behind;
+                    }
                 }
                 placed.push(place);
             }

@@ -275,6 +275,9 @@ impl Session {
     /// right after would then come before.
     fn turn<R>(&mut self, f: impl FnOnce(&mut crate::engine::Engine) -> Result<R, String>) -> R {
         let result = ask(f).unwrap();
+        // A real turn ends with the runtime polled for what it changed; a
+        // bare `ask` leaves the scheduler off unless an animation had it on.
+        self.state.runtime_scheduler_enabled = true;
         self.state.refresh_window_decorations().unwrap();
         self.roundtrip();
         result
@@ -722,6 +725,9 @@ impl Session {
     }
 }
 
+/// One configure a toplevel was sent: its size and states.
+type Configure = ((i32, i32), Vec<u32>);
+
 #[derive(Default)]
 struct Client {
     globals: Vec<(String, u32)>,
@@ -732,6 +738,8 @@ struct Client {
     configured: HashMap<ObjectId, (i32, i32)>,
     /// The states of each toplevel's last configure.
     states: HashMap<ObjectId, Vec<u32>>,
+    /// Every configure each toplevel was sent, in order.
+    log: HashMap<ObjectId, Vec<Configure>>,
     /// The last word on its shortcuts inhibitor: true for `active`.
     inhibitor: Option<bool>,
 }
@@ -757,7 +765,12 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Client {
                 .0
                 .iter()
                 .map(|state| u32::from_ne_bytes(*state))
-                .collect();
+                .collect::<Vec<u32>>();
+            client
+                .log
+                .entry(toplevel.id())
+                .or_default()
+                .push(((width, height), states.clone()));
             client.states.insert(toplevel.id(), states);
         }
     }
@@ -2238,25 +2251,17 @@ fn two_outputs_and_the_touchpad() {
     assert_eq!(lid.map(|lid| lid.closed), Some(false));
 }
 
-/// The g815 on its own host file: its three displays matched by what their
-/// EDIDs say, connected in the order its tty connects them, each laid out,
-/// scaled and holding its workspaces as host.lua has them under Hyprland.
-#[test]
-fn the_g815s_three_displays() {
-    const SUPER: u32 = 125;
-    const SHIFT: u32 = 42;
-    let key = |number: u32| number + 1;
-    let _turn = ONE_AT_A_TIME
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+/// The g815 on its own host file, its three displays connected in the
+/// order its tty connects them.
+fn g815(test: &str) -> Session {
     let display = |name, identity, size, refresh| Screen {
         name,
         identity,
         size,
         refresh,
     };
-    let mut session = Session::new(
-        "g815",
+    Session::new(
+        test,
         include_str!("../../example/hosts/g815/host.json"),
         &[
             display(
@@ -2273,7 +2278,21 @@ fn the_g815s_three_displays() {
                 119_963,
             ),
         ],
-    );
+    )
+}
+
+/// The g815's three displays matched by what their EDIDs say, each laid
+/// out, scaled and holding its workspaces as host.lua has them under
+/// Hyprland.
+#[test]
+fn the_g815s_three_displays() {
+    const SUPER: u32 = 125;
+    const SHIFT: u32 = 42;
+    let key = |number: u32| number + 1;
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut session = g815("g815");
 
     // Positions and scales, in logical pixels: the portable's bottom lines
     // up with the desk's, the panel right of it.
@@ -4258,6 +4277,194 @@ fn a_window_that_asks_to_be_maximized_before_it_draws_opens_as_a_column() {
         top.destroy();
     }
     session.roundtrip();
+}
+
+/// Every configure a toplevel was sent so far.
+fn configures(session: &mut Session, toplevel: &xdg_toplevel::XdgToplevel) -> Vec<Configure> {
+    session.state.refresh_window_decorations().unwrap();
+    session.roundtrip();
+    session
+        .client
+        .log
+        .get(&toplevel.id())
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// The model's focus given to an app's window, as a click gives it.
+fn focus_app(session: &mut Session, app_id: &str) {
+    let id = id_of_app(app_id);
+    session.turn(move |engine| {
+        engine.model.focus_window(&id);
+        engine.commit();
+        Ok(())
+    });
+    settle();
+    session.caught_up();
+}
+
+/// A native game fullscreen before its first commit, as a tile, and a
+/// fixed-size one fullscreen at map, as Wine's X11 window floats, both on
+/// the g815's desk beside two tiles: each is configured once at the
+/// output's size before it draws, and whatever then takes the focus, the
+/// view, the keyboard or the screen, only its activated state changes.
+/// A tile on the portable's hidden workspace is not configured at all.
+#[test]
+fn a_fullscreen_window_keeps_its_size_whatever_takes_the_focus() {
+    use xdg_toplevel::State;
+    const SUPER: u32 = 125;
+    let key = |number: u32| number + 1;
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut session = g815("fullscreen-kept");
+    let desk = (2560, 1440);
+    let full = State::Fullscreen as u32;
+    let activated = State::Activated as u32;
+    rule(
+        "native-game",
+        rules::Effect {
+            content: Some("game".into()),
+            ..Default::default()
+        },
+    );
+
+    session.chord(&[SUPER, key(8)]);
+    let (far, far_top) = session.bare("far");
+    session.commit(&far);
+    let told = session.configured(&far_top);
+    session.draw(&far, told.0, told.1);
+    session.chord(&[SUPER, key(4)]);
+    session.chord(&[SUPER, key(1)]);
+    settle();
+    session.caught_up();
+    let far_seen = configures(&mut session, &far_top).len();
+
+    for app in ["left", "right"] {
+        let (tile, top) = session.bare(app);
+        session.commit(&tile);
+        let told = session.configured(&top);
+        session.draw(&tile, told.0, told.1);
+    }
+
+    let (game, game_top) = session.bare("native-game");
+    game_top.set_fullscreen(None);
+    session.commit(&game);
+    let first = configures(&mut session, &game_top);
+    assert_eq!(first.len(), 1, "one configure before it draws: {first:?}");
+    assert_eq!(first[0].0, desk);
+    assert!(first[0].1.contains(&full));
+    session.draw(&game, desk.0, desk.1);
+
+    let (fixed, fixed_top) = session.bare("fixed-game");
+    fixed_top.set_min_size(800, 600);
+    fixed_top.set_max_size(800, 600);
+    fixed_top.set_fullscreen(None);
+    session.commit(&fixed);
+    let first = configures(&mut session, &fixed_top);
+    assert_eq!(first.len(), 1, "one configure before it draws: {first:?}");
+    assert_eq!(first[0].0, desk);
+    assert!(first[0].1.contains(&full));
+    session.draw(&fixed, 800, 600);
+    settle();
+    session.caught_up();
+    let fixed_id = id_of_app("fixed-game");
+    assert!(look(&fixed_id).floating, "it floats");
+
+    // Each window's configures, its activated state left out: one size and
+    // one set of states from the first to the last.
+    let unchanged = |session: &mut Session, what: &str| {
+        for top in [&game_top, &fixed_top] {
+            let seen = configures(session, top);
+            for (size, states) in &seen {
+                let mut states: Vec<u32> =
+                    states.iter().copied().filter(|s| *s != activated).collect();
+                states.sort();
+                assert_eq!((*size, states), (desk, vec![full]), "{what}: {seen:?}");
+            }
+        }
+        assert_eq!(
+            configures(session, &far_top).len(),
+            far_seen,
+            "{what}: the portable's hidden tile"
+        );
+    };
+    unchanged(&mut session, "opened");
+
+    for app in ["left", "right", "native-game", "fixed-game", "native-game"] {
+        focus_app(&mut session, app);
+        unchanged(&mut session, app);
+    }
+
+    let (helper, helper_top) = session.bare("helper");
+    helper_top.set_min_size(300, 200);
+    helper_top.set_max_size(300, 200);
+    session.commit(&helper);
+    session.draw(&helper, 300, 200);
+    settle();
+    session.caught_up();
+    assert_eq!(focused_app().as_deref(), Some("helper"));
+    unchanged(&mut session, "a float mapped and focused");
+
+    session.chord(&[SUPER, key(2)]);
+    session.chord(&[SUPER, key(1)]);
+    settle();
+    session.caught_up();
+    unchanged(&mut session, "the workspace away and back");
+
+    for open in [true, false] {
+        session.turn(move |engine| {
+            engine.set_overview(Some(open));
+            engine.commit();
+            Ok(())
+        });
+        settle();
+        session.caught_up();
+    }
+    unchanged(&mut session, "the overview");
+
+    let (layer, layer_surface) = session.layer();
+    settle();
+    session.caught_up();
+    layer.destroy();
+    layer_surface.destroy();
+    session.roundtrip();
+    settle();
+    session.caught_up();
+    unchanged(&mut session, "a layer with the keyboard");
+
+    let (toasts, toasts_top) = session.bare("toast-app");
+    toasts_top.set_title("Notifications".into());
+    toasts_top.set_min_size(380, 500);
+    toasts_top.set_max_size(380, 500);
+    session.commit(&toasts);
+    session.draw(&toasts, 380, 500);
+    settle();
+    session.caught_up();
+    unchanged(&mut session, "a notification");
+
+    session.chord(&[SUPER, key(4)]);
+    session.chord(&[SUPER, key(1)]);
+    settle();
+    session.caught_up();
+    unchanged(&mut session, "another output focused");
+
+    // The game on top with the keyboard: a helper asking for it is marked
+    // instead.
+    focus_app(&mut session, "native-game");
+    let window = handle("helper");
+    session.turn(move |engine| {
+        engine.activated(window);
+        Ok(())
+    });
+    assert_eq!(focused_app().as_deref(), Some("native-game"));
+    assert!(
+        state()
+            .windows
+            .iter()
+            .any(|w| w.app_id == "helper" && w.urgent)
+    );
+    unchanged(&mut session, "an activation under the game");
 }
 
 /// Where the scene draws a window, which the model's rect in the state is

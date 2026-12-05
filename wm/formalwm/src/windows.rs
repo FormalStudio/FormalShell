@@ -336,8 +336,9 @@ impl Engine {
                 .unwrap_or(self.pictured(window) && effect.float == Some(true));
         let floating = floating || pip;
         // A picture is asked for its own shape first; the rule's size is the
-        // box that is fitted into.
-        let sized = !floating || sized && !pip;
+        // box that is fitted into. A fullscreen window is the output's size
+        // from its first configure.
+        let sized = !floating || sized && !pip || fullscreen;
         window.state(&FORCE).set(sized);
         window.state(&BLUR).set(self.blurs(&effect));
         window.state(&FRAMED).set(effect.frame != Some(false));
@@ -779,16 +780,28 @@ impl Engine {
 
     /// `focus_on_activate`: a window that asks for attention gets it. A
     /// notification does not: an X11 toolkit asks for every window it maps.
+    /// Nor does any other window while a fullscreen game on top has the
+    /// keyboard, as a launcher's helpers ask: it is marked urgent instead.
     pub(crate) fn activated(&mut self, window: Window) {
-        if self
-            .model
-            .window(&window.id())
-            .is_some_and(|w| w.notification)
-        {
+        let id = window.id();
+        if self.model.window(&id).is_some_and(|w| w.notification) {
+            return;
+        }
+        let game = self.model.focused_window().cloned().filter(|focused| {
+            let output = self.model.output_of(focused);
+            output.as_deref().and_then(|o| self.model.fullscreen_on(o)) == Some(focused)
+                && output
+                    .as_deref()
+                    .and_then(|o| self.model.fullscreen_content(o))
+                    == Some("game")
+        });
+        if game.is_some_and(|game| game != id) {
+            self.model.set_urgent(&id, true);
+            self.publish();
             return;
         }
         let scrolls = self.model.scrolls();
-        if self.model.focus_window(&window.id()) {
+        if self.model.focus_window(&id) {
             self.model.keep_scrolls(&scrolls, |id| self.scene.waits(id));
             self.commit();
         }
