@@ -2301,7 +2301,7 @@ fn the_g815s_three_displays() {
     for name in ["HDMI-A-1", "DP-3", "eDP-1"] {
         assert_eq!(config(&session, name).direct_scanout, Some(false), "{name}");
     }
-    // The entry each matched, by its VRR policy: 2 on the desk, 3 on the
+    // The entry each matched, by its VRR policy: 3 on the desk and the
     // panel, none on the portable.
     let vrr = ask(|engine| {
         Ok(COMPOSITOR
@@ -2323,7 +2323,7 @@ fn the_g815s_three_displays() {
             .collect::<std::collections::BTreeMap<_, _>>())
     })
     .unwrap();
-    assert_eq!(vrr["HDMI-A-1"], Some(2));
+    assert_eq!(vrr["HDMI-A-1"], Some(3));
     assert_eq!(vrr["DP-3"], Some(0));
     assert_eq!(vrr["eDP-1"], Some(3));
 
@@ -2404,8 +2404,7 @@ fn the_g815s_three_displays() {
     );
 
     // VRR as each description-matched entry asks, in what the core is told:
-    // the desk's 2 with any window fullscreen there, the panel's 3 only with
-    // a game or video, the portable never.
+    // the desk's and the panel's 3 only with a game, the portable never.
     let vrr = |session: &Session| {
         ["HDMI-A-1", "DP-3", "eDP-1"].map(|name| config(session, name).vrr.unwrap_or_default())
     };
@@ -2431,8 +2430,8 @@ fn the_g815s_three_displays() {
     toggle(&mut session);
     assert_eq!(
         vrr(&session),
-        [true, false, false],
-        "fullscreen on the desk"
+        [false, false, false],
+        "a plain window fullscreen on the desk"
     );
     toggle(&mut session);
     assert_eq!(vrr(&session), [false, false, false]);
