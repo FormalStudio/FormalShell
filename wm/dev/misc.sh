@@ -18,7 +18,7 @@ vrr() {
 full() { key Super+Shift+f 1; vrr "$1 fullscreen"; key Super+Shift+f 1; vrr "$1 back"; key Super+q 1; }
 open plain; vrr "a window"; full plain
 
-step "vrr 3 after a reload: only for a fullscreen window that is a game or video, by a rule or by what the client declares"
+step "vrr 3 after a reload: only for a fullscreen game, by a rule or by what the client declares"
 sed -i 's/"vrr": 2/"vrr": 3/' "$XDG_CONFIG_HOME/formalwm/host.json"
 printf 'reload\n' | socat - UNIX-CONNECT:"$SHOJIWM_SOCKET"; sleep 1.5
 open plain; full plain

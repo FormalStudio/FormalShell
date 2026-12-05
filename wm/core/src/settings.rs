@@ -126,7 +126,7 @@ pub struct OutputSettings {
     /// Absent places it beside the others.
     pub position: Option<[i32; 2]>,
     pub scale: Option<f64>,
-    /// 0 off, 1 on, 2 fullscreen only, 3 fullscreen games and video.
+    /// 0 off, 1 on, 2 fullscreen only, 3 fullscreen games only.
     pub vrr: u8,
     pub enabled: Option<bool>,
     /// The numbers of the workspaces that live on it.
@@ -208,7 +208,7 @@ impl OutputSettings {
     pub fn wants_vrr(&self, fullscreen: Option<&str>) -> bool {
         match (self.vrr, fullscreen) {
             (1, _) | (2, Some(_)) => true,
-            (3, Some(content)) => matches!(content, "game" | "video"),
+            (3, Some(content)) => content == "game",
             _ => false,
         }
     }
@@ -1258,7 +1258,7 @@ mod tests {
         assert!(vrr(2, Some("")));
         assert!(!vrr(3, Some("")));
         assert!(vrr(3, Some("game")));
-        assert!(vrr(3, Some("video")));
+        assert!(!vrr(3, Some("video")));
         assert_eq!(settings.output_for(&panel).unwrap().scale, Some(1.25));
         assert_eq!(settings.output_for(&hdmi).unwrap().scale, Some(2.0));
         assert_eq!(settings.output_for(&other).unwrap().scale, Some(1.0));

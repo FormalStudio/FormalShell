@@ -400,8 +400,8 @@ Pressed through wtype with FormalShell running and a recorder standing in for
 | The lid output | headless | as lines 95 to 114 above |
 | `xwayland_primary` | no | no Xwayland on the rig |
 | Opacity 0.96 | rig | `host.sh` reloaded onto the g815's file: 45 45 45 over white, where 0.96 of the terminal's 36 and 0.04 of 255 is 44.8 |
-| `vrr = 2` on the desk: on while a window is fullscreen | rig, headless | `misc.sh`: asked of the core with a window fullscreen, not before and not after; headless the same on the second output |
-| `vrr = 3` on the panel: on for a fullscreen game or video | rig, unit | `misc.sh` after a reload onto `vrr` 3: not for a plain window or a photo, asked for `steam_app_1` by its rule and for a client that declares video |
+| `vrr = 2`: on while a window is fullscreen | rig, headless | `misc.sh`: asked of the core with a window fullscreen, not before and not after; headless the same on the second output |
+| `vrr = 3` on the desk and the panel: on for a fullscreen game only | rig, unit | `misc.sh` after a reload onto `vrr` 3: not for a plain window, a video or a photo, asked for `steam_app_1` by its rule |
 | Low-latency pacing under a fullscreen game, render-ahead otherwise; no setting | rig, headless, unit | `misc.sh`: the core logs `frame pacing changed` with `LowLatency` for the output while `steam_app_1` is fullscreen and `Throughput` before, after, and for a fullscreen plain window, video or photo; headless `the_g815s_three_displays`: low latency on eDP-1 alone while `steam_app_1` is fullscreen there, not while it is tiled, not for a fullscreen plain window on any output; `a_fullscreen_game_alone_paces_for_latency`. What the latency gains on a real panel needs the g815 |
 | A panel that does switch VRR on | no | the rig's connector is not `vrr_capable`; the core refuses with a warning and stays fixed |
 | `direct_scanout = 0` | headless | as line 294 above |
