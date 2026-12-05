@@ -20,7 +20,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ash::vk;
-use crate::settings::Backend;
+use crate::settings::{Backend, RenderDevice};
 use smithay_client_toolkit::dmabuf::{DmabufFeedback, DmabufHandler, DmabufState};
 use smithay_client_toolkit::reexports::client::globals::GlobalList;
 use smithay_client_toolkit::reexports::client::protocol::wl_buffer::WlBuffer;
@@ -70,6 +70,13 @@ const TRIM_STEP: usize = 16;
 /// Pictures of one size looked through, newest first, for one nothing
 /// holds any more.
 const REUSE_SCAN: usize = 16;
+/// The widest texture the device is asked for. vello_hybrid makes its
+/// alpha, paint and gradient rows this wide, and NVIDIA offers 32768; a
+/// picture past it is uploaded in pieces of this side.
+const MAX_SIDE: u32 = 8192;
+/// Frames a picture with a texture of its own is kept unused while
+/// something still holds it (a closed picker's cached thumbnails).
+const OWN_UNUSED: u64 = 600;
 
 const DRM_FORMAT_ABGR8888: u32 = u32::from_le_bytes(*b"AB24");
 const DRM_FORMAT_MOD_LINEAR: u64 = 0;
@@ -152,6 +159,7 @@ fn fail(reason: String) {
 #[derive(Clone)]
 pub struct Status {
     pub asked: Backend,
+    pub device_asked: RenderDevice,
     pub backend: &'static str,
     pub reason: Option<String>,
     pub device: Option<String>,
@@ -162,7 +170,7 @@ static STATUS: Mutex<Option<Status>> = Mutex::new(None);
 pub fn status() -> Status {
     take_started();
     let lost = LOST.load(Ordering::Relaxed);
-    let mut s = STATUS.lock().unwrap().clone().unwrap_or(Status { asked: Backend::Auto, backend: "cpu", reason: None, device: None });
+    let mut s = STATUS.lock().unwrap().clone().unwrap_or(Status { asked: Backend::Auto, device_asked: RenderDevice::Compositor, backend: "cpu", reason: None, device: None });
     if lost && s.backend == "gpu" {
         s.backend = "cpu";
         s.reason = FAILED.lock().unwrap().clone();
@@ -201,6 +209,9 @@ pub fn watch<D: 'static>(handle: &calloop::LoopHandle<'static, D>, up: fn(&mut D
 /// device.
 struct Starting {
     asked: Backend,
+    device_asked: RenderDevice,
+    /// Why the device opening is not the one `render.device` asked for.
+    note: Option<String>,
     wl: Wl,
     wl_queue: EventQueue<Wl>,
     opened: std::sync::mpsc::Receiver<Result<Device, String>>,
@@ -218,22 +229,26 @@ fn take_started() {
     });
     let Some((st, device)) = done else { return };
     let tried = device.and_then(|d| Gpu::assemble(d, st.wl, st.wl_queue));
-    settle(st.asked, tried);
+    settle((st.asked, st.device_asked), st.note, tried);
 }
 
-fn settle(asked: Backend, tried: Result<Gpu, String>) {
+fn settle((asked, device_asked): (Backend, RenderDevice), note: Option<String>, tried: Result<Gpu, String>) {
+    let joined = |why: Option<String>| match (note.clone(), why) {
+        (Some(n), Some(w)) => Some(format!("{n}; {w}")),
+        (n, w) => n.or(w),
+    };
     let status = match tried {
         Ok(gpu) => {
-            let (device, why) = (gpu.name.clone(), gpu.why.clone());
+            let (device, why) = (gpu.name.clone(), joined(gpu.why.clone()));
             eprintln!("formalshell: render: drawing on the GPU ({device}){}", why.as_ref().map_or(String::new(), |w| format!(": {w}")));
             GPU.with(|g| *g.borrow_mut() = Some(gpu));
-            Status { asked, backend: "gpu", reason: why, device: Some(device) }
+            Status { asked, device_asked, backend: "gpu", reason: why, device: Some(device) }
         }
         Err(reason) => {
             if asked != Backend::Cpu {
                 eprintln!("formalshell: render: drawing on the CPU: {reason}");
             }
-            Status { asked, backend: "cpu", reason: Some(reason), device: None }
+            Status { asked, device_asked, backend: "cpu", reason: joined(Some(reason)), device: None }
         }
     };
     *STATUS.lock().unwrap() = Some(status);
@@ -308,39 +323,71 @@ fn render(
 }
 
 /// Picks the backend for this run, once, before any surface is made. The
-/// compositor's render node is read here; the driver and device open on a
-/// thread of their own (NVIDIA's takes 0.75s on g815), and every surface
-/// draws on the CPU until they are up.
-pub fn resolve(asked: Backend, conn: &Connection, globals: &GlobalList) {
+/// compositor's render node is read here, and `render.device`'s where it
+/// names another; the driver and device open on a thread of their own
+/// (NVIDIA's takes 0.75s on g815), and every surface draws on the CPU until
+/// they are up.
+pub fn resolve(asked: Backend, device_asked: RenderDevice, conn: &Connection, globals: &GlobalList) {
+    let both = (asked, device_asked);
     let started = match asked {
         Backend::Cpu => Err("render.backend is cpu".to_string()),
         Backend::Auto | Backend::Gpu => wayland(conn, globals),
     };
-    let (wl, wl_queue, node) = match started {
+    let (wl, wl_queue, compositor) = match started {
         Ok(w) => w,
-        Err(reason) => return settle(asked, Err(reason)),
+        Err(reason) => return settle(both, None, Err(reason)),
     };
-    if asked == Backend::Auto && on_root_bus(&node) {
-        return settle(asked, Err(format!("auto: {} is an integrated GPU on the root PCI bus, where the CPU draws for less", node.path)));
+    // A device asked for by name is drawn on whatever it is; `auto`'s
+    // choice of the CPU reads the compositor's alone.
+    let compositor_rdev = compositor.rdev;
+    let (node, chosen, note) = match device_asked {
+        RenderDevice::Compositor => (compositor, false, None),
+        class => match class_node(class == RenderDevice::Discrete) {
+            Some(node) => (node, true, None),
+            None => (compositor, false, Some(format!("render.device is {}, and no {0} GPU has a render node here, so the compositor's draws", class.as_str()))),
+        },
+    };
+    if asked == Backend::Auto && !chosen && on_root_bus(&node) {
+        return settle(both, note, Err(format!("auto: {} is an integrated GPU on the root PCI bus, where the CPU draws for less", node.path)));
     }
-    if asked == Backend::Auto && kernel_driver(&node).as_deref() == Some("nvidia") {
-        return settle(asked, Err(format!("auto: {} is NVIDIA's driver, whose Vulkan device wakes the shell 100 times a second while idle", node.path)));
+    if asked == Backend::Auto && !chosen && kernel_driver(&node).as_deref() == Some("nvidia") {
+        return settle(both, note, Err(format!("auto: {} is NVIDIA's driver, whose Vulkan device wakes the shell 100 times a second while idle", node.path)));
     }
+    let picks = if chosen { Backend::Gpu } else { asked };
     let (tx, opened) = std::sync::mpsc::channel();
     let (ping, source) = match calloop::ping::make_ping() {
         Ok(p) => p,
-        Err(e) => return settle(asked, Err(format!("a wakeup for the GPU thread: {e}"))),
+        Err(e) => return settle(both, note, Err(format!("a wakeup for the GPU thread: {e}"))),
     };
     WOKEN.with(|w| *w.borrow_mut() = Some(source));
     let spawned = std::thread::Builder::new().name("gpu-start".into()).spawn(move || {
-        let _ = tx.send(Device::open(&node, asked));
+        let _ = tx.send(Device::open(&node, picks, chosen && node.rdev != compositor_rdev));
         ping.ping();
     });
     if let Err(e) = spawned {
-        return settle(asked, Err(format!("starting the GPU thread: {e}")));
+        return settle(both, note, Err(format!("starting the GPU thread: {e}")));
     }
-    *STATUS.lock().unwrap() = Some(Status { asked, backend: "cpu", reason: Some("the GPU is starting".into()), device: None });
-    STARTING.with(|s| *s.borrow_mut() = Some(Starting { asked, wl, wl_queue, opened }));
+    *STATUS.lock().unwrap() = Some(Status { asked, device_asked, backend: "cpu", reason: Some("the GPU is starting".into()), device: None });
+    STARTING.with(|s| *s.borrow_mut() = Some(Starting { asked, device_asked, note, wl, wl_queue, opened }));
+}
+
+/// The render node of the machine's discrete GPU, or its integrated one,
+/// told apart as `auto` tells them, by `on_root_bus`. Not by `boot_vga`:
+/// g815 in its discrete-only mode boots on NVIDIA, which then carries it.
+/// A node with no PCI display controller behind it (vkms, vgem) is neither.
+fn class_node(discrete: bool) -> Option<Node> {
+    let mut names: Vec<_> = std::fs::read_dir("/sys/class/drm").ok()?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("renderD")).collect();
+    names.sort();
+    names.into_iter().find_map(|name| {
+        let class = std::fs::read_to_string(format!("/sys/class/drm/{name}/device/class")).ok()?;
+        if !class.starts_with("0x03") {
+            return None;
+        }
+        let numbers = std::fs::read_to_string(format!("/sys/class/drm/{name}/dev")).ok()?;
+        let (a, b) = numbers.trim().split_once(':')?;
+        let node = Node { path: format!("/dev/dri/{name}"), rdev: (a.parse().ok()?, b.parse().ok()?) };
+        (on_root_bus(&node) != discrete).then_some(node)
+    })
 }
 
 /// The linux-dmabuf objects, on a queue of their own so the protocol's
@@ -378,7 +425,16 @@ smithay_client_toolkit::delegate_dispatch2!(Wl);
 /// A picture's place: a slot in the atlas, or a texture of its own.
 enum Placed {
     Atlas(ImageId),
-    Own(vello_hybrid::TextureId),
+    Own(Vec<Piece>),
+}
+
+/// One texture of a picture with its own: the picture's pixels from
+/// `at`, `size` of them.
+#[derive(Clone, Copy)]
+struct Piece {
+    id: vello_hybrid::TextureId,
+    at: (u16, u16),
+    size: (u16, u16),
 }
 
 struct Uploaded {
@@ -432,6 +488,7 @@ impl Staging {
 pub struct Gpu {
     name: String,
     why: Option<String>,
+    apart: bool,
     instance: ash::Instance,
     physical: vk::PhysicalDevice,
     raw: ash::Device,
@@ -605,6 +662,9 @@ struct Device {
     name: String,
     /// Why `auto` took the GPU, when it did.
     why: Option<String>,
+    /// Another GPU than the compositor's: what it exports lives in system
+    /// memory, where the compositor's GPU can reach it.
+    apart: bool,
     instance: ash::Instance,
     physical: vk::PhysicalDevice,
     raw: ash::Device,
@@ -620,11 +680,12 @@ struct Device {
 }
 
 impl Device {
-    fn open(node: &Node, asked: Backend) -> Result<Self, String> {
+    fn open(node: &Node, asked: Backend, apart: bool) -> Result<Self, String> {
         let adapter = adapter(node)?;
         let info = adapter.get_info();
         let name = format!("{} on {}", info.name, node.path);
         let why = if asked == Backend::Auto { Some(auto_picks(&info)?) } else { None };
+        let limits = wgpu::Limits { max_texture_dimension_2d: MAX_SIDE.min(adapter.limits().max_texture_dimension_2d), ..adapter.limits() };
 
         // SAFETY: the hal adapter is this wgpu adapter's own and outlives
         // the calls; the extensions added are checked as supported first.
@@ -643,7 +704,7 @@ impl Device {
             let open = hal
                 .open_with_callback(
                     wgpu::Features::empty(),
-                    &adapter.limits(),
+                    &limits,
                     &wgpu::MemoryHints::MemoryUsage,
                     Some(Box::new(move |args| {
                         // wgpu enables neither; the second is what lets a
@@ -669,7 +730,7 @@ impl Device {
         let (device, queue) = unsafe {
             adapter.create_device_from_hal(
                 hal_device,
-                &wgpu::DeviceDescriptor { label: Some("formalshell"), required_limits: adapter.limits(), memory_hints: wgpu::MemoryHints::MemoryUsage, ..Default::default() },
+                &wgpu::DeviceDescriptor { label: Some("formalshell"), required_limits: limits, memory_hints: wgpu::MemoryHints::MemoryUsage, ..Default::default() },
             )
         }
         .map_err(|e| format!("wgpu device: {e}"))?;
@@ -677,7 +738,7 @@ impl Device {
 
         let settings = vello_hybrid::RenderSettings {
             memory_settings: vello_hybrid::MemorySettings {
-                image_atlas_config: vello_hybrid::AtlasConfig { initial_atlas_count: 0, max_atlases: 4, atlas_size: (ATLAS, ATLAS), auto_grow: true, ..Default::default() },
+                image_atlas_config: vello_hybrid::AtlasConfig { initial_atlas_count: 0, max_atlases: 2, atlas_size: (ATLAS, ATLAS), auto_grow: true, ..Default::default() },
                 ..Default::default()
             },
             ..Default::default()
@@ -695,16 +756,17 @@ impl Device {
             view_formats: &[],
         });
         let tile_view = tile.create_view(&wgpu::TextureViewDescriptor::default());
-        Ok(Self { name, why, instance: instance_raw, physical, raw, family, fd_fns, fence, device, queue, renderer, resources, tile, tile_view })
+        Ok(Self { name, why, apart, instance: instance_raw, physical, raw, family, fd_fns, fence, device, queue, renderer, resources, tile, tile_view })
     }
 }
 
 impl Gpu {
     fn assemble(d: Device, wl: Wl, wl_queue: EventQueue<Wl>) -> Result<Self, String> {
-        let Device { name, why, instance, physical, raw, family, fd_fns, fence, device, queue, renderer, resources, tile, tile_view } = d;
+        let Device { name, why, apart, instance, physical, raw, family, fd_fns, fence, device, queue, renderer, resources, tile, tile_view } = d;
         let mut gpu = Self {
             name,
             why,
+            apart,
             instance,
             physical,
             raw,
@@ -770,9 +832,17 @@ impl Gpu {
             let props = self.instance.get_physical_device_memory_properties(self.physical);
             let types = props.memory_types_as_slice();
             let pick = |flags: vk::MemoryPropertyFlags| (0..types.len()).find(|&i| req.memory_type_bits & (1 << i) != 0 && types[i].property_flags.contains(flags));
-            let Some(index) = pick(vk::MemoryPropertyFlags::DEVICE_LOCAL).or_else(|| pick(vk::MemoryPropertyFlags::empty())) else {
+            // Another GPU's VRAM is out of the compositor's reach: i915 took
+            // NVIDIA's linear dmabuf and then failed every execbuf with ENOMEM.
+            let system = |i: usize| types[i].property_flags.contains(vk::MemoryPropertyFlags::HOST_VISIBLE) && !types[i].property_flags.contains(vk::MemoryPropertyFlags::DEVICE_LOCAL);
+            let index = if self.apart {
+                (0..types.len()).find(|&i| req.memory_type_bits & (1 << i) != 0 && system(i))
+            } else {
+                pick(vk::MemoryPropertyFlags::DEVICE_LOCAL).or_else(|| pick(vk::MemoryPropertyFlags::empty()))
+            };
+            let Some(index) = index else {
                 raw.destroy_image(image, None);
-                return Err("no memory type for the image".into());
+                return Err(if self.apart { "no system memory type the image can be exported from" } else { "no memory type for the image" }.into());
             };
             let mut export = vk::ExportMemoryAllocateInfo::default().handle_types(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
             let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(image);
@@ -869,28 +939,36 @@ impl Gpu {
             }
             if !replaced {
                 let (placed, at) = if big {
-                    let size = wgpu::Extent3d { width: u32::from(w), height: u32::from(h), depth_or_array_layers: 1 };
-                    let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-                        label: Some("formalshell picture"),
-                        size,
-                        mip_level_count: 1,
-                        sample_count: 1,
-                        dimension: wgpu::TextureDimension::D2,
-                        format: wgpu::TextureFormat::Rgba8Unorm,
-                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                        view_formats: &[],
-                    });
-                    self.queue.write_texture(
-                        texture.as_image_copy(),
-                        pixmap.data_as_u8_slice(),
-                        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(u32::from(w) * 4), rows_per_image: None },
-                        size,
-                    );
-                    let id = vello_hybrid::TextureId(self.next_texture);
-                    self.next_texture += 1;
-                    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-                    self.bindings.insert(id, view);
-                    (Placed::Own(id), None)
+                    let side = u16::try_from(self.device.limits().max_texture_dimension_2d).unwrap_or(u16::MAX);
+                    let mut pieces = Vec::new();
+                    for y in (0..h).step_by(usize::from(side)) {
+                        for x in (0..w).step_by(usize::from(side)) {
+                            let (pw, ph) = (side.min(w - x), side.min(h - y));
+                            let size = wgpu::Extent3d { width: u32::from(pw), height: u32::from(ph), depth_or_array_layers: 1 };
+                            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                                label: Some("formalshell picture"),
+                                size,
+                                mip_level_count: 1,
+                                sample_count: 1,
+                                dimension: wgpu::TextureDimension::D2,
+                                format: wgpu::TextureFormat::Rgba8Unorm,
+                                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                                view_formats: &[],
+                            });
+                            let offset = (u64::from(y) * u64::from(w) + u64::from(x)) * 4;
+                            self.queue.write_texture(
+                                texture.as_image_copy(),
+                                pixmap.data_as_u8_slice(),
+                                wgpu::TexelCopyBufferLayout { offset, bytes_per_row: Some(u32::from(w) * 4), rows_per_image: None },
+                                size,
+                            );
+                            let id = vello_hybrid::TextureId(self.next_texture);
+                            self.next_texture += 1;
+                            self.bindings.insert(id, texture.create_view(&wgpu::TextureViewDescriptor::default()));
+                            pieces.push(Piece { id, at: (x, y), size: (pw, ph) });
+                        }
+                    }
+                    (Placed::Own(pieces), None)
                 } else {
                     let encoder = self.uploads.get_or_insert_with(|| self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("formalshell uploads") }));
                     let writer = Pixels { pixmap, staging: &self.staging };
@@ -1023,16 +1101,26 @@ impl Gpu {
             self.device.destroy();
             let _ = self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(5)) });
         }
-        if LOST.load(Ordering::Relaxed) {
-            return;
-        }
-        // Pictures with textures of their own go when nothing drew them
-        // for a while, so a closed wallpaper picker frees its memory.
+    }
+
+    /// Drops the pictures with textures of their own that nothing else
+    /// holds (the clock's digits of the minute before), or that nothing
+    /// drew for a while (a closed picker's cached thumbnails), texture and
+    /// pixmap. Run once a render is recorded: a binding removed after it
+    /// stays alive in its commands.
+    fn sweep(&mut self) {
         let frame = self.frame;
-        let gone: Vec<usize> = self.images.iter().filter(|(_, u)| matches!(u.placed, Placed::Own(..)) && u.used + 600 < frame).map(|(k, _)| *k).collect();
+        let gone: Vec<usize> = self
+            .images
+            .iter()
+            .filter(|(_, u)| matches!(u.placed, Placed::Own(..)) && (Arc::strong_count(&u.pixmap) == 1 || u.used + OWN_UNUSED < frame))
+            .map(|(k, _)| *k)
+            .collect();
         for key in gone {
-            if let Some(Uploaded { placed: Placed::Own(id), .. }) = self.images.remove(&key) {
-                self.bindings.remove(id);
+            if let Some(Uploaded { placed: Placed::Own(pieces), .. }) = self.images.remove(&key) {
+                for p in pieces {
+                    self.bindings.remove(p.id);
+                }
             }
         }
     }
@@ -1066,6 +1154,7 @@ impl Gpu {
         if !drew {
             return;
         }
+        self.sweep();
         for r in parts {
             encoder.copy_texture_to_texture(
                 wgpu::TexelCopyTextureInfo { texture: &self.tile, mip_level: 0, origin: wgpu::Origin3d { x: (r.x - at.0) as u32, y: (r.y - at.1) as u32, z: 0 }, aspect: wgpu::TextureAspect::All },
@@ -1353,7 +1442,7 @@ enum Brush {
     Plain,
     /// A picture with a texture of its own: drawn as texture rects under a
     /// clip of the filled shape, faded by an opacity layer.
-    Own { id: vello_hybrid::TextureId, size: (u16, u16), alpha: f32, quality: vello_cpu::peniko::ImageQuality },
+    Own { key: usize, alpha: f32, quality: vello_cpu::peniko::ImageQuality },
 }
 
 /// One tile's scene, with pictures resolved to their GPU places.
@@ -1365,7 +1454,9 @@ pub struct Frame<'a> {
 
 impl Frame<'_> {
     fn own(&mut self, shape: Option<&BezPath>, rect: Rect) {
-        let Brush::Own { id, size, alpha, quality } = self.paint else { return };
+        let Brush::Own { key, alpha, quality } = self.paint else { return };
+        let Some(Uploaded { placed: Placed::Own(pieces), .. }) = self.gpu.images.get(&key) else { return };
+        let pieces = pieces.clone();
         let paint_at = self.paint_at;
         let scene = &mut self.gpu.scene;
         if let Some(path) = shape {
@@ -1376,8 +1467,11 @@ impl Frame<'_> {
         if alpha < 1.0 {
             scene.push_opacity_layer(alpha);
         }
-        let source = vello_common_hybrid::geometry::RectU16 { x0: 0, y0: 0, x1: size.0, y1: size.1 };
-        scene.draw_texture_rects(id, quality, [vello_hybrid::SampleRect { source_region: source, transform: paint_at }]);
+        for p in pieces {
+            let source = vello_common_hybrid::geometry::RectU16 { x0: 0, y0: 0, x1: p.size.0, y1: p.size.1 };
+            let transform = paint_at * Affine::translate((f64::from(p.at.0), f64::from(p.at.1)));
+            scene.draw_texture_rects(p.id, quality, [vello_hybrid::SampleRect { source_region: source, transform }]);
+        }
         if alpha < 1.0 {
             scene.pop_layer();
         }
@@ -1401,7 +1495,7 @@ impl Raster for Frame<'_> {
     }
 
     fn set_image(&mut self, pixmap: Arc<Pixmap>, sampler: ImageSampler) {
-        let size = (pixmap.width(), pixmap.height());
+        let key = Arc::as_ptr(&pixmap) as usize;
         match self.gpu.place(&pixmap) {
             Some(Placed::Atlas(id)) => {
                 // vello_hybrid takes no sampler alpha on a picture; a
@@ -1413,8 +1507,8 @@ impl Raster for Frame<'_> {
                 self.gpu.scene.set_tint(tint);
                 self.gpu.scene.set_paint(image);
             }
-            Some(Placed::Own(id)) => {
-                self.paint = Brush::Own { id: *id, size, alpha: sampler.alpha, quality: sampler.quality };
+            Some(Placed::Own(_)) => {
+                self.paint = Brush::Own { key, alpha: sampler.alpha, quality: sampler.quality };
                 self.gpu.scene.set_tint(None);
             }
             None => {
@@ -1583,6 +1677,15 @@ pub struct Buffer {
 }
 
 impl Buffer {
+    pub fn bytes(&self) -> u64 {
+        u64::from(self.texture.width()) * u64::from(self.texture.height()) * 4
+    }
+
+    /// The compositor has given it back since it was last attached.
+    pub fn is_released(&self) -> bool {
+        self.released.get()
+    }
+
     /// None, and the GPU path given up, when the driver cannot make one.
     pub fn new(w: u32, h: u32) -> Option<Self> {
         let made = with(|g| {
@@ -1838,6 +1941,10 @@ pub struct Picture {
 }
 
 impl Picture {
+    pub fn bytes(&self) -> u64 {
+        u64::from(self.texture.width()) * u64::from(self.texture.height()) * 4
+    }
+
     /// None once the device is gone.
     pub fn bgra(w: u32, h: u32, bytes: &[u8]) -> Option<Self> {
         with(|g| {
@@ -1874,6 +1981,39 @@ impl Drop for Buffer {
         });
         self.wl_buffer.destroy();
     }
+}
+
+/// Every surface at rest: the fade and blend target goes, and every
+/// picture nothing holds any more.
+pub fn rest() {
+    with(|g| {
+        g.scratch = None;
+        g.sweep();
+    });
+}
+
+/// What the device holds for `debug dump`'s `render.memory`, null while
+/// nothing draws on the GPU. Bytes are the pixels' own, four a pixel.
+pub fn memory() -> serde_json::Value {
+    let px = |w: u32, h: u32| u64::from(w) * u64::from(h) * 4;
+    with(|g| {
+        let atlas = g.renderer.atlas_texture();
+        let layers = atlas.depth_or_array_layers();
+        let atlas_bytes = px(atlas.width(), atlas.height()) * u64::from(layers);
+        let (own, own_bytes) = g.images.values().filter(|u| matches!(u.placed, Placed::Own(..))).fold((0, 0), |(n, b), u| (n + 1, b + u.bytes as u64));
+        let exports: u64 = g.live.iter().map(|&(w, h)| px(w, h)).sum();
+        let tile = px(g.tile.width(), g.tile.height());
+        let scratch = g.scratch.as_ref().map(|t| (t.width(), t.height()));
+        serde_json::json!({
+            "device": {"maxTexture2d": g.device.limits().max_texture_dimension_2d, "atlasLayers": layers, "atlasBytes": atlas_bytes},
+            "tileBytes": tile,
+            "scratch": scratch.map(|(w, h)| serde_json::json!([w, h])),
+            "scratchBytes": scratch.map_or(0, |(w, h)| px(w, h)),
+            "ownPictures": {"count": own, "bytes": own_bytes},
+            "exports": {"count": g.live.len(), "bytes": exports},
+        })
+    })
+    .unwrap_or(serde_json::Value::Null)
 }
 
 /// The first of `buffers` the compositor has given back, learnt afresh:
@@ -2127,7 +2267,7 @@ mod tests {
         reset();
         let conn = Connection::connect_to_env().expect("a compositor on WAYLAND_DISPLAY");
         let (globals, _queue) = registry_queue_init::<Globals>(&conn).expect("wl_registry");
-        super::resolve(Backend::Gpu, &conn, &globals);
+        super::resolve(Backend::Gpu, crate::settings::RenderDevice::Compositor, &conn, &globals);
         let start = Instant::now();
         while !super::active() {
             assert!(start.elapsed() < Duration::from_secs(30), "no GPU: {:?}", super::status().reason);

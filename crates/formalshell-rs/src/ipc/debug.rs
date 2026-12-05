@@ -69,7 +69,7 @@ fn dump(app: &mut App, _: &[Value]) -> Reply {
         "iphone": phone,
         "activity": app.store.activity.to_json(),
         "depth": app.store.depth.status(),
-        "render": render(),
+        "render": render(app),
         "theme": {
             "radii": {"sm": fs_js::json_number(theme.radii.sm), "md": fs_js::json_number(theme.radii.md), "lg": fs_js::json_number(theme.radii.lg), "xl": fs_js::json_number(theme.radii.xl)},
             "radiusXl": fs_js::json_number(theme.card_radius()),
@@ -220,9 +220,42 @@ fn r0_cast(app: &mut App, args: &[Value]) -> Reply {
 
 /// The backend asked for at start and the one drawing; a settings.json
 /// changed since reads in `theme` but takes effect at the next start.
-fn render() -> serde_json::Value {
+fn render(app: &App) -> serde_json::Value {
     let s = crate::gpu::status();
-    json!({"asked": s.asked.as_str(), "backend": s.backend, "reason": s.reason, "device": s.device})
+    json!({"asked": s.asked.as_str(), "deviceAsked": s.device_asked.as_str(), "backend": s.backend, "reason": s.reason, "device": s.device, "memory": memory(app)})
+}
+
+/// What the GPU path holds, the device's own share and each surface's,
+/// with the device memory of it all summed in `totalBytes`.
+fn memory(app: &App) -> serde_json::Value {
+    let mut m = crate::gpu::memory();
+    if m.is_null() {
+        return m;
+    }
+    let n = |v: &serde_json::Value| v.as_u64().unwrap_or(0);
+    let surfaces = crate::surface::held();
+    let backdrops = app.backdrop_memory();
+    let canvases: u64 = surfaces.iter().filter(|h| h.gpu).map(|h| h.canvas_bytes).sum();
+    let pictures: u64 = backdrops.iter().map(|b| n(&b["pictureBytes"])).sum();
+    let total = n(&m["device"]["atlasBytes"]) + n(&m["tileBytes"]) + n(&m["scratchBytes"]) + n(&m["ownPictures"]["bytes"]) + n(&m["exports"]["bytes"]) + canvases + pictures;
+    m["surfaces"] = surfaces
+        .iter()
+        .map(|h| {
+            json!({
+                "name": h.name,
+                "output": h.output,
+                "gpu": h.gpu,
+                "canvas": [h.canvas.0, h.canvas.1],
+                "canvasBytes": h.canvas_bytes,
+                "dmabufs": h.dmabufs,
+                "dmabufBytes": h.dmabuf_bytes,
+                "shmPoolBytes": h.shm_pool_bytes,
+            })
+        })
+        .collect();
+    m["backdrops"] = json!(backdrops);
+    m["totalBytes"] = json!(total);
+    m
 }
 
 fn badges(by: &std::collections::BTreeMap<String, fs_info::agents::Badge>) -> std::collections::BTreeMap<&str, &'static str> {

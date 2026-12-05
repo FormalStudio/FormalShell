@@ -248,7 +248,7 @@ pub fn main(args: &[String]) {
     let conn = Connection::connect_to_env().expect("no Wayland compositor to connect to");
     let (globals, queue) = registry_queue_init::<Greeter>(&conn).expect("wl_registry");
     let qh = queue.handle();
-    crate::gpu::resolve(settings::render_backend(&doc), &conn, &globals);
+    crate::gpu::resolve(settings::render_backend(&doc), settings::render_device(&doc), &conn, &globals);
     let mut event_loop: EventLoop<'static, Greeter> = EventLoop::try_new().expect("event loop");
     let handle = event_loop.handle();
     WaylandSource::new(conn.clone(), queue).insert(handle.clone()).expect("wayland source");

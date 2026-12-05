@@ -17,7 +17,7 @@ use crate::render::scaled;
 use fs_types::IRect;
 use crate::services::wallpaper::Picture;
 use crate::shards::{Look, Painted, Raster};
-use crate::surface::{Clock, Dispatcher, Format, Ignore, Pixels, Scaler};
+use crate::surface::{Clock, Dispatcher, Format, Ignore, Pixels, Scaler, ShmGlobal};
 use crate::trace;
 
 /// The desktop's own layer: the theme's background colour under the grid
@@ -25,14 +25,17 @@ use crate::trace;
 /// the whole output. A new wallpaper
 /// crossfades in over `reveal`; nothing draws at rest, and frame callbacks
 /// are asked for only while a fade runs. The pixels are the output's own:
-/// a wallpaper made at the scaled size, mapped back by the viewport.
+/// a wallpaper made at the scaled size, mapped back by the viewport. At
+/// rest the picture is one shm buffer in a pool its size; the GPU holds
+/// textures and dmabufs only while a fade runs.
 pub struct Backdrop {
     scaler: Scaler,
     pub layer: LayerSurface,
+    shm: ShmGlobal,
     pool: SlotPool,
     buffer: Option<Buffer>,
-    /// While the GPU draws: the pictures a frame blends, in device memory,
-    /// and the dmabufs it blends them into, with their size.
+    /// While a fade runs on the GPU: the pictures it blends, in device
+    /// memory, and the dmabufs it blends them into, with their size.
     textures: Vec<(PictureKey, crate::gpu::Picture)>,
     dmabufs: Vec<crate::gpu::Buffer>,
     dmabuf_size: (i32, i32),
@@ -71,6 +74,7 @@ impl Backdrop {
         Self {
             scaler: Scaler::new(scale),
             layer,
+            shm: ShmGlobal::of(shm),
             pool: SlotPool::new(4096, shm).expect("wl_shm pool"),
             buffer: None,
             textures: Vec::new(),
@@ -86,6 +90,17 @@ impl Backdrop {
             landed: (false, false),
             clock: Clock::new("wallpaper"),
         }
+    }
+
+    /// What it holds for `debug dump`'s `render.memory`.
+    pub fn memory(&self, output: String) -> serde_json::Value {
+        serde_json::json!({
+            "output": output,
+            "pictures": self.textures.len(),
+            "pictureBytes": self.textures.iter().map(|(_, p)| p.bytes()).sum::<u64>(),
+            "dmabufs": self.dmabufs.len(),
+            "shmPoolBytes": self.pool.len(),
+        })
     }
 
     /// The backdrop's frame callback.
@@ -156,6 +171,11 @@ impl Backdrop {
         true
     }
 
+    /// The output's logical size, once configured.
+    pub fn size(&self) -> Option<(i32, i32)> {
+        self.size
+    }
+
     /// The size in buffer pixels, what a wallpaper is made at.
     pub fn pixels(&self) -> Option<(i32, i32)> {
         let scale = self.scaler.wanted(self.layer.wl_surface());
@@ -165,16 +185,6 @@ impl Backdrop {
     /// Buffer pixels to a logical one.
     pub fn scale(&self) -> f64 {
         self.scaler.wanted(self.layer.wl_surface())
-    }
-
-    /// Paints what is up again, on the GPU once it has come up.
-    pub fn repaint<D: Dispatcher>(&mut self, qh: &QueueHandle<D>) {
-        let Some((_, _, _, _, color, grid)) = self.drawn.clone() else { return };
-        if self.fade.is_some() {
-            return;
-        }
-        let shown = self.shown.clone();
-        self.paint(None, shown.as_deref(), color, grid, 1.0, qh);
     }
 
     /// Whether the picture wanted is still being made: what is up stays
@@ -284,7 +294,7 @@ impl Backdrop {
             }
         };
         let surface = self.layer.wl_surface().clone();
-        let on_gpu = crate::gpu::active().then(|| self.blend_on_gpu(from, to, (color, grid), a, (w, h), &plain)).flatten();
+        let on_gpu = (from.is_some() && crate::gpu::active()).then(|| self.blend_on_gpu(from, to, (color, grid), a, (w, h), &plain)).flatten();
         if let Some(at) = on_gpu {
             surface.attach(Some(self.dmabufs[at].wl_buffer()), 0, 0);
             self.dmabufs[at].attached();
@@ -292,6 +302,13 @@ impl Backdrop {
         } else {
             self.textures.clear();
             self.dmabufs.clear();
+            // At rest a pool of the one buffer's size: the compositor copies
+            // an shm buffer on commit, so the last one needs no room kept.
+            if from.is_none() {
+                let Ok(pool) = SlotPool::new(len, &self.shm) else { return };
+                self.buffer = None;
+                self.pool = pool;
+            }
             let Ok((buffer, canvas)) = self.pool.create_buffer(w, h, w * 4, Format::Bgra.wl()) else { return };
             Self::blend_on_cpu(canvas, from, to, a, &plain);
             if buffer.attach_to(&surface).is_err() {

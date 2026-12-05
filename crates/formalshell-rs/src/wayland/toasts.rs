@@ -158,7 +158,7 @@ impl App {
             // An empty column is one clear pixel: its output-tall canvas and
             // buffer go until the next toast.
             t.scene.take_damage();
-            t.surface.present_clear((t.scene.size.w, t.scene.size.h), moved || lifted, &self.pixels, &self.shm, &qh);
+            t.surface.present_clear((t.scene.size.w, t.scene.size.h), moved || lifted, &self.pixels, &qh);
         } else {
             if moved || lifted {
                 t.scene.touch(fs_types::IRect::new(0, 0, 1, 1));

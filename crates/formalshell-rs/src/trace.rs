@@ -137,7 +137,7 @@ pub enum State {
     Shown,
     Closing,
     Unmapped,
-    UnmappedUnderFullscreen,
+    ClearedUnderFullscreen,
     /// Mapped with an empty input region, so the pointer passes through.
     InputEmpty,
 }
@@ -152,7 +152,7 @@ impl Display for State {
             State::Shown => "shown",
             State::Closing => "closing",
             State::Unmapped => "unmapped",
-            State::UnmappedUnderFullscreen => "unmapped under fullscreen",
+            State::ClearedUnderFullscreen => "cleared under fullscreen",
             State::InputEmpty => "input empty",
         })
     }

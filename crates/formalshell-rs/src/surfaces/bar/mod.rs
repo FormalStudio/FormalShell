@@ -382,6 +382,9 @@ impl Bar {
     /// cards and controls alone, else the strip; `None` for the whole
     /// window.
     pub fn input_rects(&self) -> Option<Vec<IRect>> {
+        if self.hidden {
+            return Some(Vec::new());
+        }
         match &self.body {
             Body::Sidebar(sb) => Some(sb.input_rects()),
             Body::Strip(_) if self.strip_only() => None,

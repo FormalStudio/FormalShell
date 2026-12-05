@@ -68,15 +68,21 @@ zypper = "pkgconfig(libspa-0.2)"
 [[native]]
 kind = "lib"
 name = "pam"
+apt = "libpam0g-dev"
 dnf = "pkgconfig(pam)"
 moss = "pkgconfig(pam)"
+pacman = "pam"
+xbps = "pam-devel"
 zypper = "pkgconfig(pam)"
 
 [[native]]
 kind = "lib"
 name = "pam_misc"
+apt = "libpam0g-dev"
 dnf = "pkgconfig(pam_misc)"
 moss = "pkgconfig(pam_misc)"
+pacman = "pam"
+xbps = "pam-devel"
 zypper = "pkgconfig(pam_misc)"
 
 [[native]]

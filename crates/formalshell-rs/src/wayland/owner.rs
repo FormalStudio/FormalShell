@@ -423,8 +423,17 @@ impl Owner for Bar {
             s.built(t0, c0);
         }
         let win = &mut live!(app);
+        let size = (win.bar.scene.size.w, win.bar.scene.size.h);
+        if let Some((held, _)) = &mut win.held {
+            held.present_clear(size, false, &app.pixels, &qh);
+        }
         if let Some(s) = &mut win.surface {
-            s.present(&mut win.bar.scene, animating, &qh);
+            if win.bar.hidden() {
+                win.bar.scene.take_damage();
+                s.present_clear(size, false, &app.pixels, &qh);
+            } else {
+                s.present(&mut win.bar.scene, animating, &qh);
+            }
         }
         if !app.faces_warmed && live!(app).surface.as_ref().is_some_and(|s| s.mapped()) {
             app.faces_warmed = true;

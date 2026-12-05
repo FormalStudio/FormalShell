@@ -1,21 +1,23 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034,SC2154  # dev/smoke.sh reads leg_* and supplies shot_dir, the *_bin paths and fail()
 # --fullscreen proves the fullscreen chrome auto-hide (fullscreen.hideChrome,
-# default on): while a focused fullscreen window covers an output, the bar,
-# the screen frame's zones and the hot corners all leave the overlay/top
-# layers, so the window reaches Hyprland's solitary / direct-scanout path
-# (nothing mapped above it), and they all come straight back when it leaves
-# fullscreen. The frame is pinned on so all three chrome kinds are present to
-# begin with.
+# default on): while a focused fullscreen window covers an output the hot
+# corners leave the layers and the bar's layer and the screen frame's zones
+# stay mapped on the top level as clear pixels, the bar's input region
+# emptied (`bar cleared under fullscreen` and `bar input empty` in the shell
+# log), so nothing sits on the overlay level over the window and the edges
+# they reserve never come free: the output's reserved area reads the same
+# before, during and after, and a tiled foot window on workspace 2 keeps its
+# size throughout. The frame is pinned on so all three chrome kinds are
+# present to begin with.
 #
 # The base run's own focused fixture window is what gets fullscreened
 # (leg_fullscreen_fixture_window=keep), so `hl.dsp.window.fullscreen`
-# lands on it. Three `hyprctl -j layers` dumps off one timeline: before, while
-# fullscreen, and after `fullscreen 0`. The claim is read off the compositor's
-# own layer list, not the pixels: the formalshell chrome namespaces are gone
-# in the middle dump and back to their starting counts in the last one, and
-# `hyprctl -j clients` confirms a window really was fullscreen in the middle
-# (so the disappearance is the cause under test, not a window that closed).
+# lands on it. Three `hyprctl -j layers`, `monitors` and `clients` dumps off
+# one timeline: before, while fullscreen, and after `fullscreen 0`. The claim
+# is read off the compositor's own lists, not the pixels, and `hyprctl -j
+# clients` confirms a window really was fullscreen in the middle (so the
+# hide is the cause under test, not a window that closed).
 #
 # The launcher is the chrome that has to stay reachable there: summoned over
 # the fullscreen window, its surface is on the overlay level of a fourth dump
@@ -72,6 +74,7 @@ fullscreen_before_layers="$shot_dir/fullscreen-before-layers.json"
 fullscreen_on_layers="$shot_dir/fullscreen-on-layers.json"
 fullscreen_after_layers="$shot_dir/fullscreen-after-layers.json"
 fullscreen_on_clients="$shot_dir/fullscreen-on-clients.json"
+fullscreen_other_id="formalshell-fullscreen-other"
 fullscreen_menu_layers="$shot_dir/fullscreen-menu-layers.json"
 fullscreen_menu_path="$shot_dir/fullscreen-menu.png"
 fullscreen_before_path="$shot_dir/fullscreen-before.png"
@@ -134,13 +137,18 @@ wait_cava() {
 }
 sleep 5
 pid=\$(cat "$shot_dir/shell.pid")
+spawn_foot $fullscreen_other_id "{ workspace = '2 silent' }"
+until_window $fullscreen_other_id
 wait_cava up 10
 work before 5
 "$wmctl_bin" -j layers > "$fullscreen_before_layers" 2>&1
+"$wmctl_bin" -j monitors > "$shot_dir/fullscreen-before-monitors.json" 2>&1
+"$wmctl_bin" -j clients > "$shot_dir/fullscreen-before-clients.json" 2>&1
 "$grim_bin" "$fullscreen_before_path" > /dev/null 2>&1
 "$wmctl_bin" dispatch "hl.dsp.window.fullscreen({ mode = 'fullscreen', action = 'set' })" > /dev/null 2>&1
 sleep 3
 "$wmctl_bin" -j layers > "$fullscreen_on_layers" 2>&1
+"$wmctl_bin" -j monitors > "$shot_dir/fullscreen-on-monitors.json" 2>&1
 "$wmctl_bin" -j clients > "$fullscreen_on_clients" 2>&1
 "$grim_bin" "$fullscreen_on_path" > /dev/null 2>&1
 wait_cava down 5
@@ -154,6 +162,9 @@ sleep 1
 "$wmctl_bin" dispatch "hl.dsp.window.fullscreen({ mode = 'fullscreen', action = 'unset' })" > /dev/null 2>&1
 sleep 3
 "$wmctl_bin" -j layers > "$fullscreen_after_layers" 2>&1
+"$wmctl_bin" -j monitors > "$shot_dir/fullscreen-after-monitors.json" 2>&1
+"$wmctl_bin" -j clients > "$shot_dir/fullscreen-after-clients.json" 2>&1
+pkill -f -- "--app-id=$fullscreen_other_id"
 "$grim_bin" "$fullscreen_after_path" > /dev/null 2>&1
 wait_cava up 10
 work after 5
@@ -269,9 +280,27 @@ leg_fullscreen_assert() {
   frame_on=$(_fullscreen_count "$fullscreen_on_layers" "formalshell:frame-zone")
   corner_on=$(_fullscreen_count "$fullscreen_on_layers" "formalshell:hotcorner")
   echo "while fullscreen: bar=$bar_on frame-zone=$frame_on hotcorner=$corner_on"
-  [ "$bar_on" -eq 0 ] || fail "bar stayed mapped under fullscreen ($bar_on), blocking scanout"
-  [ "$frame_on" -eq 0 ] || fail "frame zones stayed mapped under fullscreen ($frame_on)"
+  [ "$bar_on" -eq "$bar_before" ] || fail "the bar's layer did not stay mapped under fullscreen ($bar_on vs $bar_before), freeing its edge"
+  [ "$frame_on" -eq "$frame_before" ] || fail "frame zones did not stay mapped under fullscreen ($frame_on vs $frame_before)"
+  [ "$(_fullscreen_level "$fullscreen_on_layers" formalshell:bar 2)" -eq "$bar_on" ] || fail "the bar's layer left the top level under fullscreen"
+  [ "$(_fullscreen_level "$fullscreen_on_layers" formalshell:frame-zone 3)" -eq 0 ] || fail "a frame zone sits on the overlay level, keeping Hyprland off direct scanout"
   [ "$corner_on" -eq 0 ] || fail "hot corners stayed mapped under fullscreen ($corner_on)"
+  grep -q 'bar cleared under fullscreen' "$shell_log_path" || fail "the shell never cleared the bar's layer under fullscreen"
+  grep -q 'bar input empty' "$shell_log_path" || fail "the shell never emptied the hidden bar's input region"
+
+  # The reserved area and a tiled window elsewhere on the output, unmoved.
+  local phase; local -a reserved=() size=()
+  for phase in before on after; do
+    [ -s "$shot_dir/fullscreen-$phase-monitors.json" ] && [ -s "$shot_dir/fullscreen-$phase-clients.json" ] || fail "no $phase monitors or clients dump"
+    reserved[${#reserved[@]}]=$("$jq_bin" -c '[.[] | .reserved]' "$shot_dir/fullscreen-$phase-monitors.json")
+    size[${#size[@]}]=$("$jq_bin" -c --arg c "$fullscreen_other_id" '[.[] | select(.class == $c) | .at + .size]' "$shot_dir/fullscreen-$phase-clients.json")
+    echo "$phase: reserved=${reserved[-1]} workspace 2 window=${size[-1]}"
+  done
+  [ "${reserved[0]}" = "${reserved[1]}" ] && [ "${reserved[1]}" = "${reserved[2]}" ] \
+    || fail "the output's reserved area moved across fullscreen: ${reserved[*]}"
+  [ "${size[0]}" != "[]" ] || fail "no tiled window on workspace 2 to read"
+  [ "${size[0]}" = "${size[1]}" ] && [ "${size[1]}" = "${size[2]}" ] \
+    || fail "the tiled window on workspace 2 moved across fullscreen: ${size[*]}"
 
   # The launcher over the fullscreen window: on the overlay level, the one
   # Hyprland still draws above it, and actually in the frame.

@@ -1,6 +1,7 @@
 //! The desktop clock (`desktopClock.*`): a Background layer on every output,
-//! stacked over the wallpaper and the sculpture, clear but for the clock's
-//! box. The time is drawn there and the wallpaper's subject laid back over
+//! stacked over the wallpaper and the sculpture, the size of what the digits
+//! cover and placed over it by its margins. The time is drawn there and the
+//! wallpaper's subject laid back over
 //! it, cut out of the picture by its depth map, so the clock sits behind
 //! whatever the map puts in front; with no `desktopClock.y` the clock is
 //! placed so the subject's top edge crosses its lower part. The face and
@@ -14,6 +15,7 @@ use calloop::channel::{self, Sender};
 use fs_chrome::clock_face::Face;
 use fs_theme::palette::ColorRole;
 use fs_theme::color::Rgba;
+use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shell::wlr_layer::{Anchor, Layer};
 
 use super::App;
@@ -125,8 +127,10 @@ pub(super) struct Clock {
     /// later stacks over it, so the layer is made again then.
     pub over_shards: bool,
     face: Face,
-    /// The box the clock draws in, at rest.
+    /// The box the clock draws in, at rest, on the output.
     rect: IRect,
+    /// The layer's own box on the output, as last asked of the compositor.
+    placed: Option<IRect>,
     ink: Rgba,
     /// What the ink was read off: the box in the picture's pixels, and the
     /// picture.
@@ -147,6 +151,7 @@ impl Clock {
             over_shards,
             face: Face::Pixel,
             rect: IRect::default(),
+            placed: None,
             ink: Rgba::WHITE,
             ink_from: None,
             glass: Glass::default(),
@@ -156,10 +161,31 @@ impl Clock {
         }
     }
 
+    /// A configure for a size this clock no longer asks for (one sent
+    /// before its last move) is left alone.
     pub fn configure(&mut self, width: i32, height: i32) {
-        if width > 0 && height > 0 {
+        if self.placed.is_some_and(|r| (r.w, r.h) == (width, height)) {
             self.scene.resize(width, height);
             self.surface.configure(width, height);
+        }
+    }
+
+    /// The layer moved and sized to `r` on the output. Once the compositor
+    /// has configured it, the new size is drawn at once, so the move lands
+    /// in one commit with the buffer drawn for it.
+    fn place(&mut self, r: IRect) {
+        if self.placed == Some(r) && (self.scene.size.w, self.scene.size.h) == (r.w, r.h) {
+            return;
+        }
+        self.placed = Some(r);
+        let layer = &self.surface.layer;
+        layer.set_size(r.w as u32, r.h as u32);
+        layer.set_margin(r.y, 0, 0, r.x);
+        if self.surface.configured {
+            self.scene.resize(r.w, r.h);
+            self.surface.configure(r.w, r.h);
+        } else {
+            layer.commit();
         }
     }
 }
@@ -216,14 +242,16 @@ impl App {
                 continue;
             }
             if self.bars.heads[i].clock.is_none() {
-                let layer = self.overlay_on("formalshell:desktop-clock", Layer::Background, Anchor::all(), (0, 0), -1, Some(&output));
+                let layer = self.overlay_on("formalshell:desktop-clock", Layer::Background, Anchor::TOP | Anchor::LEFT, (1, 1), -1, Some(&output));
                 let surface = Surface::new("desktop-clock", Backend::Gpu, layer, &self.shm, self.store.display.scales.on(&output));
+                surface.set_output(name.clone());
                 self.bars.heads[i].clock = Some(Clock::new(surface, shards));
                 crate::trace::note(format_args!("desktop clock on {name}"));
             }
             let picture = self.desktop_clock_picture(i);
+            let Some(out) = self.bars.heads[i].backdrop.as_ref().and_then(|b| b.size()) else { continue };
             let Some(clock) = self.bars.heads[i].clock.as_mut() else { continue };
-            draw(clock, &mut self.kit, &self.store, settings, picture.as_ref());
+            draw(clock, &mut self.kit, &self.store, settings, picture.as_ref(), out);
             if let (Some(cut), Some(picture)) = (settings.look.cut, picture) {
                 let key = Key { picture, cut, generation: self.desktop_clock.generation };
                 if clock.slot.want(&key) {
@@ -342,14 +370,15 @@ impl App {
     }
 }
 
-fn draw(clock: &mut Clock, kit: &mut Kit, store: &Store, s: &Settings, picture: Option<&Arc<Picture>>) {
-    let size = clock.scene.size;
-    if size.w <= 1 || size.h <= 1 {
+/// The clock laid out on an output `out` logical pixels in size, its layer
+/// placed over what it covers.
+fn draw(clock: &mut Clock, kit: &mut Kit, store: &Store, s: &Settings, picture: Option<&Arc<Picture>>, out: (i32, i32)) {
+    if out.0 <= 1 || out.1 <= 1 {
         return;
     }
     let started = Instant::now();
     let scale = clock.surface.scale();
-    let (sw, sh) = (f64::from(size.w), f64::from(size.h));
+    let (sw, sh) = (f64::from(out.0), f64::from(out.1));
     let digit_h = (s.size * sh).max(8.0);
     let now = store.clock.now;
     let time = now.format(if s.hour12 { "%I%M" } else { "%H%M" }).to_string();
@@ -394,13 +423,46 @@ fn draw(clock: &mut Clock, kit: &mut Kit, store: &Store, s: &Settings, picture: 
         }
     };
     let ink = clock.ink;
+    let at = (cx - digits_w / 2.0, f64::from(rect.y));
+    let output = IRect::new(0, 0, out.0, out.1);
+    let layer = snap(digits.covers(at, digit_h).union(&rect), PAD, scale).intersect(&output);
+    if layer.is_empty() {
+        return;
+    }
+    clock.place(layer);
+    // The layer's own pixels: everything shifts by its whole-pixel origin,
+    // so the frost and the subject read the picture where they did.
+    let (ox, oy) = (f64::from(layer.x), f64::from(layer.y));
+    let under = under.map(|u| Under { origin: (ox, oy), ..u });
     let mut p = Painter::new(&mut clock.scene, &mut clock.nodes, None);
-    let bounds = IRect::new(0, 0, size.w, size.h);
-    clock.glass.paint(&mut p, digits, &s.look, (cx - digits_w / 2.0, f64::from(rect.y)), digit_h, scale, ink, under.as_ref(), bounds);
+    let bounds = IRect::new(-layer.x, -layer.y, out.0, out.1);
+    clock.glass.paint(&mut p, digits, &s.look, (at.0 - ox, at.1 - oy), digit_h, scale, ink, under.as_ref(), bounds);
     p.finish();
     if new_minute {
         clock.minute_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
     }
+}
+
+/// Logical pixels the layer reaches past what the digits cover, for ink
+/// that strays past a glyph's box.
+const PAD: i32 = 4;
+
+/// `r` grown by `pad` and out to the nearest logical pixels that land on
+/// whole device pixels at `scale` (every 4th at 1.25), so the layer's
+/// pixels sit on the output's and the clock draws as it would over the
+/// whole output.
+fn snap(r: IRect, pad: i32, scale: f64) -> IRect {
+    let n = (scale * 120.0).round().max(1.0) as i32;
+    let (mut a, mut b) = (n, 120);
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    let step = 120 / a;
+    let x0 = (r.x - pad).div_euclid(step) * step;
+    let y0 = (r.y - pad).div_euclid(step) * step;
+    let x1 = (r.right() + pad + step - 1).div_euclid(step) * step;
+    let y1 = (r.bottom() + pad + step - 1).div_euclid(step) * step;
+    IRect::new(x0, y0, x1 - x0, y1 - y0)
 }
 
 /// The share of the digits a placed clock hides behind the subject's edge.

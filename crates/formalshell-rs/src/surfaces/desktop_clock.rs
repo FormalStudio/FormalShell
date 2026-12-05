@@ -187,7 +187,7 @@ impl Glass {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn paint(&mut self, p: &mut Painter, digits: Digits, f: &FaceSettings, at: (f64, f64), digit_h: f64, scale: f64, ink: Rgba, under: Option<&Under>, bounds: IRect) -> IRect {
         let (x, y) = (at.0.round() as i32, at.1.round() as i32);
-        let mut drawn = IRect::new(x, y, digits.width().ceil() as i32, digit_h.ceil() as i32);
+        let drawn = digits.covers(at, digit_h);
         match digits {
             Digits::Grid { text, device: px, w } => {
                 let rect = IRect::new(x, y, w.ceil() as i32, digit_h.ceil() as i32);
@@ -209,10 +209,9 @@ impl Glass {
                 self.digits = None;
                 let baseline = at.1 + digit_h;
                 let mut x = at.0;
-                let mut put = |p: &mut Painter, t: &ShapedText, base: f64, x: &mut f64, after: f64| {
+                let put = |p: &mut Painter, t: &ShapedText, base: f64, x: &mut f64, after: f64| {
                     let at = (x.round() as i32, (base - f64::from(t.ascent)).round() as i32);
                     p.text(t, at, ink.with_alpha(FROST_ALPHA), &[]);
-                    drawn = drawn.union(&IRect::new(at.0, at.1, t.width, t.line_height()));
                     *x += f64::from(t.width) + after;
                 };
                 put(p, &hours, baseline, &mut x, gap);
@@ -272,6 +271,22 @@ impl Digits {
             let device = (digit_h * scale).round().max(1.0) as u32;
             Digits::Grid { w: f64::from(clock_face::measure(&text, device, f.width)) / scale, text, device }
         }
+    }
+
+    /// What the digits cover painted with their top left at `at`, past
+    /// their box where a serif figure overshoots its baseline.
+    pub(crate) fn covers(&self, at: (f64, f64), digit_h: f64) -> IRect {
+        let mut drawn = IRect::new(at.0.round() as i32, at.1.round() as i32, self.width().ceil() as i32, digit_h.ceil() as i32);
+        if let Digits::Serif { hours, colon, minutes, gap } = self {
+            let baseline = at.1 + digit_h;
+            let mut x = at.0;
+            for (t, base, after) in [(hours, baseline, *gap), (colon, baseline - digit_h * COLON_RAISE, *gap), (minutes, baseline, 0.0)] {
+                let at = (x.round() as i32, (base - f64::from(t.ascent)).round() as i32);
+                drawn = drawn.union(&IRect::new(at.0, at.1, t.width, t.line_height()));
+                x += f64::from(t.width) + after;
+            }
+        }
+        drawn
     }
 
     pub(crate) fn width(&self) -> f64 {

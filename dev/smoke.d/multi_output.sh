@@ -17,11 +17,11 @@
 # The pointer then crosses that bar and comes straight back to the first
 # output faster than the shell reads the focus between, and the launcher has
 # to open on the focused output, not the bar the pointer passed over.
-# A fullscreen window there then unmaps that bar, and once it closes the
-# bar's new window has to draw every cell nothing changed with the pointer
-# kept off it: a new window that drew only what changed since the old
-# one left cells blank until a hover repainted them (g815,
-# 2026-10-24).
+# A fullscreen window there then clears that bar to one pixel, its layer
+# kept for the edge it reserves, and once it closes the bar has to draw
+# every cell nothing changed with the pointer kept off it: a window that
+# drew only what changed since the old one left cells blank until a hover
+# repainted them (g815, 2026-10-24).
 #
 # The screensaver next, with the pointer resting on the second output: a
 # formalshell:screensaver layer on each output and each grabbed frame mostly
@@ -287,12 +287,12 @@ leg_multi_output_assert() {
   echo "SMOKE_MULTI_OUTPUT_FIRST $multi_output_first_png"
   echo "SMOKE_MULTI_OUTPUT_SECOND $multi_output_second_png"
 
-  # The second output's bar unmapped under a fullscreen window and given a
-  # window again, with the pointer never over it: every cell but the ones
+  # The second output's bar cleared under a fullscreen window and drawn
+  # again, with the pointer never over it: every cell but the ones
   # the fullscreen window itself moved (workspaces) or time did (clock) has
   # to come back as it was.
   cat "$multi_output_hidden"
-  grep -q '^bars under fullscreen: 0$' "$multi_output_hidden" || fail "the fullscreen window on $multi_output_second left its bar mapped"
+  grep -q '^bars under fullscreen: 1$' "$multi_output_hidden" || fail "the fullscreen window on $multi_output_second took its bar's layer, freeing the edge it reserves"
   [ -s "$multi_output_unhidden_png" ] || fail "no frame of $multi_output_second once its fullscreen window closed"
   local name box bw bh diff cells=0
   while read -r name box; do

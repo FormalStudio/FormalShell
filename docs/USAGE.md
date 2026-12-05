@@ -971,7 +971,19 @@ linux-dmabuf v4, its main device has no render node, no hardware Vulkan
 driver drives that node (Mesa's `LIBGL_ALWAYS_SOFTWARE` hides them all), or
 the driver cannot export a linear dmabuf; a GPU lost later sends every
 surface back to the CPU; the wallpaper's crossfade is blended on the GPU
-too, its pictures held in device memory. It is read once at start.
+too, its pictures held in device memory only while it runs. It is read once
+at start.
+
+`render.device` (`compositor`, `integrated` or `discrete`, default
+`compositor`) picks which GPU that is. `compositor` is the one the
+compositor renders on. `integrated` is the GPU on the CPU's own PCI root
+bus, `discrete` one behind a port, and either is drawn on even where `auto`
+would have taken the CPU; the shell hands the compositor linear dmabufs,
+which every pair of GPUs can share. A machine without the GPU asked for
+draws on the compositor's, saying so in `debug dump`'s `render.reason`,
+and one that cannot be opened sends the shell to the CPU like a lost one.
+`debug dump`'s `render.deviceAsked` is the value read, `render.device` the
+device drawing.
 
 These keys are no longer read, and each one written is logged once per
 start as `settings: <key> is no longer read`: `theme.preset`,
@@ -4389,8 +4401,12 @@ fs debug joinClear
 
 `debug dump`'s `theme` block also reports `layout`, `barStyle` and `morph`
 as read from settings.json, and its `render` block the `render.backend`
-asked for at start, the one drawing (`gpu` or `cpu`), the device (on the
-GPU) or the reason it is not on one. Unwritten, `barStyle` is
+and `render.device` asked for at start (`asked`, `deviceAsked`), the one
+drawing (`gpu` or `cpu`), the device and its render node (on the GPU) or the
+reason it is not on one, and `memory`: what the GPU holds, the device's own
+(`device`, `tileBytes`, the fade target `scratch`, pictures with textures of
+their own, exported dmabufs) and each surface's and wallpaper's, summed in
+`totalBytes`. Unwritten, `barStyle` is
 `transparent` and `morph` is `true`.
 
 ## Instance lock

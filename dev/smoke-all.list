@@ -70,6 +70,7 @@
 --display
 --dump
 --backend gpu --dump
+--render-memory --backend gpu
 --earbuds
 --emoji
 --flexoki

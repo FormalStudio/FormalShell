@@ -514,11 +514,14 @@ need_wtype() {
 }
 
 # openSUSE's mpv-mpris installs the script where mpv never looks on its own;
-# the run's mpv wrapper below passes it with --script=.
+# the run's mpv wrapper below passes it with --script=. Arch's installs it
+# in /etc/mpv/scripts, which mpv loads itself, so it is not passed again.
 need_mpv() {
   need_tool mpv_bin mpv mpv
   mpv_mpris=/usr/lib64/mpv/mpris.so
-  [ -f "$mpv_mpris" ] || { echo "SMOKE_FAIL: no MPRIS script for mpv at $mpv_mpris; install the openSUSE package mpv-mpris" >&2; exit 1; }
+  [ -f "$mpv_mpris" ] && return
+  mpv_mpris=
+  [ -f /etc/mpv/scripts/mpris.so ] || { echo "SMOKE_FAIL: no MPRIS script for mpv at /usr/lib64/mpv/mpris.so or /etc/mpv/scripts/mpris.so; install the package mpv-mpris" >&2; exit 1; }
 }
 
 # python3 with PyGObject, which the D-Bus stubs (dev/sni-stub.py,
@@ -703,7 +706,7 @@ if [ -n "${mpv_bin:-}" ]; then
   quiet_sink_module=$("$pactl_bin" load-module module-null-sink "sink_name=$quiet_sink" sink_properties=device.description=SmokeQuiet)
   write_script "$shot_dir/mpv" <<WRAP
 #!/usr/bin/env bash
-exec "$mpv_bin" --script="$mpv_mpris" --audio-device=pipewire/$quiet_sink "\$@"
+exec "$mpv_bin" ${mpv_mpris:+--script="$mpv_mpris"} --audio-device=pipewire/$quiet_sink "\$@"
 WRAP
   mpv_bin="$shot_dir/mpv"
   shell_env="${shell_env:+$shell_env }FS_CAVA_SOURCE=$quiet_sink.monitor"

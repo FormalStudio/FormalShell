@@ -742,9 +742,13 @@ committed outputs as JSON, which `dev/remote.sh`, `dev/vm.sh` and
   Ridden by `--bar-style corners`, the ring's own fillets read black where
   the band meets the cut-out, the style adding no layer.
 - `fullscreen.sh` `--fullscreen`: the fullscreen chrome auto-hide, read off
-  the compositor's own layer list: bar, frame zones and hot corners gone
-  while the fixture window is fullscreen and back to their starting counts
-  after, with `hyprctl clients` confirming a window really was fullscreen.
+  the compositor's own layer list: the hot corners gone while the fixture
+  window is fullscreen and back after, the bar's layer and the frame zones
+  kept mapped on the top level (the bar cleared to one pixel with an empty
+  input region, off the shell log), the output's `reserved` area the same
+  before, during and after, and a tiled foot window on workspace 2 keeping
+  its place and size throughout, with `hyprctl clients` confirming a window
+  really was fullscreen.
   A monitor and a visualizer cell sit in the bar over a real mpv playing:
   a cava child and the monitor collector's execs (strace) before, neither
   while the bar is covered, both back after.
@@ -1329,7 +1333,7 @@ committed outputs as JSON, which `dev/remote.sh`, `dev/vm.sh` and
   second output created after the shell started at scale 1.25 (g815's
   laptop panel shape), each output grabbed with `grim -o`, and the second
   removed again leaving the first's chrome alone. A fullscreen window on
-  the second unmapping its bar, and once it closes every cell the window
+  the second clearing its bar, its layer kept, and once it closes every cell the window
   and the clock did not change back as it was, per cell crop, with the
   pointer kept off the bar. The screensaver on both
   outputs, a `formalshell:screensaver` layer and a mostly black frame on
@@ -1584,19 +1588,33 @@ committed outputs as JSON, which `dev/remote.sh`, `dev/vm.sh` and
   retargeted under the running shell putting the flat border back.
 - `reminder.sh` `--reminder`: a real countdown firing inside the run and
   bypassing DND into the popup tier.
-- `render.sh` `--render`: `render.backend` resolved at start, three
+- `render_memory.sh` `--render-memory`: rides `--backend gpu`; what the
+  GPU path holds, off `debug dump`'s `render.memory`, with the desktop
+  clock on over a wallpaper of the leg's own. At rest and again once a
+  crossfade to a second wallpaper has landed: no more dmabufs exported than
+  one per backdrop and two per other surface drawing on the GPU, the
+  desktop clock's canvas no larger than its box and 8 logical pixels each
+  side at the output's scale, no fade target (`scratch` null) and no
+  backdrop holding a picture texture or a dmabuf; and five forced repaints
+  of the clock (five `desktopClock.color` retargets) leaving no more
+  pictures with textures of their own than before them.
+- `render.sh` `--render`: `render.backend` resolved at start, four
   shells in one session, each replacing the last: `gpu` drawing on the GPU
   in a nested session (`debug dump`'s `render` block naming the render
   node) and falling back to cpu with the reason on a vkms rig, `cpu`
-  asked, and `gpu` under a `VK_DRIVER_FILES` naming no driver falling back
-  saying no Vulkan device was found. Each is photographed on the bare
+  asked, `gpu` under a `VK_DRIVER_FILES` naming no driver falling back
+  saying no Vulkan device was found, and `gpu` with `render.device` naming
+  the class of GPU the compositor is not on: on g815, which sees both, the
+  shell on NVIDIA's render node handing Intel's compositor linear dmabufs,
+  and on a one-GPU machine the compositor's, `render.reason` saying so.
+  Each is photographed on the bare
   desktop (the bar and `desktopClock` over a gradient wallpaper it is
-  given, which the GPU shell has to have blended on the GPU), with the
+  given, held at rest as one shm buffer, no GPU picture or dmabuf), with the
   audio panel open, with the
   launcher open (its card cropped off `menu status`'s `cardBox`, not flat)
   with a sticky toast over the volume OSD, and locked (the real password
-  typed after): the GPU's and the fallback's frames within 3% RMSE of the
-  CPU's, the clock left out of a pair whose minute rolled between them.
+  typed after): the GPU's, the fallback's and the other GPU's frames
+  within 3% RMSE of the CPU's, the clock left out of a pair whose minute rolled between them.
   Runs alone.
 - `screensaver.sh` `--screensaver`: the live media guard, auto-activation off
   the idle timer alone, and the manual start/stop path.

@@ -140,6 +140,7 @@ pub const HIDE_CHROME: Flag = Flag::new("fullscreen.hideChrome", true);
 pub const GTK_THEME: Word = Word::new("gtk.theme", "");
 pub const GTK_THEME_DARK: Word = Word::new("gtk.themeDark", "");
 pub const RENDER_BACKEND: Word = Word::new("render.backend", "auto");
+pub const RENDER_DEVICE: Word = Word::new("render.device", "compositor");
 
 /// `layout`: where the shell's chrome sits, a strip or the sidebar's card
 /// column on a side edge.
@@ -194,6 +195,34 @@ impl Backend {
     }
 }
 
+/// `render.device`: which GPU the GPU path draws on, the compositor's own
+/// or the machine's integrated or discrete one. Read once at start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenderDevice {
+    Compositor,
+    Integrated,
+    Discrete,
+}
+
+impl RenderDevice {
+    /// An unknown value reads as the default.
+    pub fn parse(value: Option<&Value>) -> Self {
+        match value.and_then(Value::as_str) {
+            Some("integrated") => Self::Integrated,
+            Some("discrete") => Self::Discrete,
+            _ => Self::Compositor,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Compositor => "compositor",
+            Self::Integrated => "integrated",
+            Self::Discrete => "discrete",
+        }
+    }
+}
+
 pub const LAUNCHER_ICON: Word = Word::new("bar.launcherIcon", "");
 /// Zero keeps every tray item behind the dots, -1 none.
 pub const TRAY_MAX_VISIBLE: Number = Number::new("tray.maxVisible", 0.0);
@@ -229,6 +258,11 @@ pub fn bar_position(doc: &(impl Doc + ?Sized)) -> Edge {
 /// effect at the next start.
 pub fn render_backend(doc: &(impl Doc + ?Sized)) -> Backend {
     Backend::parse(lookup(doc.doc(), RENDER_BACKEND.key))
+}
+
+/// `render.device`, read with `render.backend`.
+pub fn render_device(doc: &(impl Doc + ?Sized)) -> RenderDevice {
+    RenderDevice::parse(lookup(doc.doc(), RENDER_DEVICE.key))
 }
 
 /// `wallpaper.color`: a named colour, a hex or the sky, none for anything
@@ -605,6 +639,9 @@ mod tests {
         assert_eq!(layout(&json!({"layout": "dock"})), Layout::Bar);
         assert_eq!(render_backend(&json!({"render": {"backend": "gpu"}})), Backend::Gpu);
         assert_eq!(render_backend(&json!({"render": {"backend": "vulkan"}})), Backend::Auto);
+        assert_eq!(RENDER_DEVICE.default, RenderDevice::Compositor.as_str());
+        assert_eq!(render_device(&json!({"render": {"device": "discrete"}})), RenderDevice::Discrete);
+        assert_eq!(render_device(&json!({"render": {"device": "nvidia"}})), RenderDevice::Compositor);
     }
 
     #[test]

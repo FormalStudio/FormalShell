@@ -8,16 +8,22 @@
 # cpu. The third asks for gpu with VK_DRIVER_FILES naming no driver, a
 # machine with no Vulkan driver at all: cpu, saying no Vulkan device was
 # found. Each is photographed on the bare desktop (the bar and the desktop
-# clock over a gradient wallpaper it is given, which a GPU shell blends on
-# the GPU), with the audio panel open, with the launcher open and with a
+# clock over a gradient wallpaper it is given, which every shell lays into
+# one shm buffer at rest), with the audio panel open, with the launcher open and with a
 # sticky toast over the volume OSD, and locked (the real password typed
-# after); the launcher card is cropped off `menu status`'s cardBox. The GPU's frames within 3% RMSE of the CPU's, and the
-# fallback's too, the card not flat.
+# after); the launcher card is cropped off `menu status`'s cardBox. A
+# fourth asks for gpu with `render.device` naming the class of GPU the
+# compositor is not on (discrete under one on the root PCI bus, integrated
+# otherwise): where the slot sees two PCI display render nodes it draws on
+# the other one, handing the compositor linear dmabufs across, and where it
+# sees one it draws on the compositor's saying so. The GPU's frames within
+# 3% RMSE of the CPU's, and the fallback's and the other GPU's too, the card
+# not flat.
 leg_render_flag="--render"
 leg_render_order=113
 leg_render_compositors="hyprland shoji"
 leg_render_needs="jq convert notify-send wtype"
-leg_render_claims="session render.backend"
+leg_render_claims="session render.backend render.device"
 
 render_dump() { echo "$shot_dir/render-$1.json"; }
 render_frame() { echo "$shot_dir/render-$1.png"; }
@@ -32,7 +38,7 @@ leg_render_fixture() {
 render_scenes="desktop panel toast lock"
 
 leg_render_timing() {
-  leg_timing 100
+  leg_timing 130
 }
 
 leg_render_drive() {
@@ -96,6 +102,15 @@ settings_retarget '.render.backend = "gpu"'
 echo '{"file_format_version": "1.0.0"}' > "$shot_dir/render-no-icd.json"
 VK_DRIVER_FILES="$shot_dir/render-no-icd.json" "$launch" > "$shot_dir/render-nodriver.log" 2>&1 &
 turn nodriver gpu
+node=\$("$jq_bin" -r '.render.device // ""' "$shot_dir/render-gpu.json" | grep -o 'renderD[0-9]*')
+case "\$(basename "\$(dirname "\$(readlink -f "/sys/class/drm/\$node/device")")")" in
+  pci*) other=discrete ;;
+  *) other=integrated ;;
+esac
+echo "\$other" > "$shot_dir/render-other.class"
+settings_retarget ".render.device = \"\$other\""
+"$launch" > "$shot_dir/render-other.log" 2>&1 &
+turn other gpu
 EOF
   wm_exec_once "bash $script"
 }
@@ -116,7 +131,7 @@ render_expect() {
 
 leg_render_assert() {
   local t card spread rmse
-  for t in gpu cpu nodriver; do
+  for t in gpu cpu nodriver other; do
     [ -s "$(render_dump "$t")" ] || fail "--render $t: no debug dump"
     [ -f "$(render_frame "$t")" ] || fail "--render $t: no frame"
     echo "render $t: $("$jq_bin" -c .render "$(render_dump "$t")")"
@@ -124,7 +139,7 @@ leg_render_assert() {
   done
   if [ "$session_mode" = nested ]; then
     render_expect gpu '.render.asked == "gpu" and .render.backend == "gpu" and (.render.device | test("renderD"))' "a nested session has a render node, and the GPU path did not take it"
-    grep -q 'commit surface=wallpaper .* picture=true gpu=true' "$shell_log_path" || fail "--render gpu: the wallpaper was never blended on the GPU"
+    render_expect gpu '.render.memory.backdrops | length > 0 and all(.pictures == 0 and .dmabufs == 0)' "the wallpaper at rest held GPU pictures or dmabufs"
   else
     render_expect gpu '.render.asked == "gpu" and .render.backend == "cpu" and (.render.reason | test("render node|Vulkan device"))' "a $session_mode session has no render node to draw on, and the reason does not say so"
   fi
@@ -134,7 +149,19 @@ leg_render_assert() {
   nodriver_reason="Vulkan device"
   [ "$session_mode" = nested ] || nodriver_reason="render node|Vulkan device"
   render_expect nodriver '.render.asked == "gpu" and .render.backend == "cpu" and (.render.reason | test("'"$nodriver_reason"'"))' "with no Vulkan driver the GPU ask did not fall back saying so"
-  for t in gpu cpu nodriver; do
+  local other nodes compositor_node
+  other=$(cat "$shot_dir/render-other.class" 2>/dev/null)
+  nodes=$(grep -l '^0x03' /sys/class/drm/renderD*/device/class 2>/dev/null | wc -l)
+  compositor_node=$("$jq_bin" -r '.render.device // ""' "$(render_dump gpu)" | grep -o 'renderD[0-9]*')
+  echo "render other: asked $other, $nodes PCI display render nodes, the compositor's ${compositor_node:-none}"
+  if [ "$session_mode" = nested ] && [ "$nodes" -ge 2 ]; then
+    render_expect other '.render.deviceAsked == "'"$other"'" and .render.backend == "gpu" and (.render.device | test("renderD")) and (.render.device | test("'"$compositor_node"'") | not)' "render.device $other did not draw on the GPU the compositor is not on"
+  elif [ "$session_mode" = nested ]; then
+    render_expect other '.render.deviceAsked == "'"$other"'" and (.render.reason | test("no '"$other"' GPU has a render node"))' "render.device $other on a one-GPU machine did not say it drew on the compositor's"
+  else
+    render_expect other '.render.deviceAsked == "'"$other"'" and .render.backend == "cpu"' "render.device $other with no render node did not fall back to the CPU"
+  fi
+  for t in gpu cpu nodriver other; do
     card=$(render_crop "$t")
     echo "SMOKE_RENDER_$(echo "$t" | tr a-z A-Z)_CARD $card"
     spread=$("$convert_bin" "$card" -colorspace Gray -format '%[fx:standard_deviation]' info: 2>/dev/null)
@@ -145,7 +172,7 @@ leg_render_assert() {
   for scene in $render_scenes; do
     echo "SMOKE_RENDER_CPU_$(echo "$scene" | tr a-z A-Z) $shot_dir/render-cpu-$scene.png"
   done
-  for t in gpu nodriver; do
+  for t in gpu nodriver other; do
     for scene in card $render_scenes; do
       [ -f "$shot_dir/render-$t-$scene.png" ] || fail "--render $t: no $scene frame"
       [ "$scene" = card ] || echo "SMOKE_RENDER_$(echo "$t" | tr a-z A-Z)_$(echo "$scene" | tr a-z A-Z) $shot_dir/render-$t-$scene.png"

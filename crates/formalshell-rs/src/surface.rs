@@ -31,6 +31,7 @@ use smithay_client_toolkit::reexports::client::protocol::wl_surface::WlSurface;
 use smithay_client_toolkit::session_lock::SessionLockSurface;
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shell::wlr_layer::LayerSurface;
+use smithay_client_toolkit::globals::ProvidesBoundGlobal;
 use smithay_client_toolkit::shm::Shm;
 use smithay_client_toolkit::shm::slot::{Buffer, SlotPool};
 
@@ -108,6 +109,74 @@ impl Format {
             }
         }
     }
+}
+
+/// The wl_shm global a pool is made from when it is next needed, so a
+/// surface on the GPU holds none.
+#[derive(Clone)]
+pub struct ShmGlobal(wl_shm::WlShm);
+
+impl ShmGlobal {
+    pub fn of(shm: &Shm) -> Self {
+        Self(shm.wl_shm().clone())
+    }
+}
+
+impl ProvidesBoundGlobal<wl_shm::WlShm, 1> for ShmGlobal {
+    fn bound_global(&self) -> Result<wl_shm::WlShm, smithay_client_toolkit::error::GlobalError> {
+        Ok(self.0.clone())
+    }
+}
+
+/// What one surface holds, for `debug dump`'s `render.memory`.
+#[derive(Clone, Default)]
+pub struct Held {
+    pub name: &'static str,
+    pub output: Option<String>,
+    pub gpu: bool,
+    pub canvas: (i32, i32),
+    pub canvas_bytes: u64,
+    pub dmabufs: usize,
+    pub dmabuf_bytes: u64,
+    pub shm_pool_bytes: u64,
+}
+
+thread_local! {
+    static HELD: std::cell::RefCell<BTreeMap<u64, Held>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+    static NEXT_HELD: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// A surface's entry in [`held`], gone with the surface.
+struct Tally(u64);
+
+impl Tally {
+    fn new(name: &'static str) -> Self {
+        let id = NEXT_HELD.with(|n| {
+            n.set(n.get() + 1);
+            n.get()
+        });
+        HELD.with(|h| h.borrow_mut().insert(id, Held { name, ..Held::default() }));
+        Self(id)
+    }
+
+    fn set(&self, f: impl FnOnce(&mut Held)) {
+        HELD.with(|h| {
+            if let Some(e) = h.borrow_mut().get_mut(&self.0) {
+                f(e);
+            }
+        });
+    }
+}
+
+impl Drop for Tally {
+    fn drop(&mut self) {
+        HELD.with(|h| h.borrow_mut().remove(&self.0));
+    }
+}
+
+/// What every live [`Surface`] holds.
+pub fn held() -> Vec<Held> {
+    HELD.with(|h| h.borrow().values().cloned().collect())
 }
 
 /// A buffer's stale list after `damage` went into another one: past
@@ -471,7 +540,9 @@ pub struct Surface<R: Role = LayerSurface> {
     scaler: Scaler,
     pub layer: R,
     format: Format,
-    pool: SlotPool,
+    shm: ShmGlobal,
+    /// Made on the first frame drawn on the CPU.
+    pool: Option<SlotPool>,
     buffers: Vec<ShmBuffer>,
     /// The GPU renderer's buffers, which its canvas is copied into.
     dmabufs: Vec<crate::gpu::Buffer>,
@@ -548,6 +619,7 @@ pub struct Surface<R: Role = LayerSurface> {
     /// no canvas or buffers ([`Surface::present_clear`]).
     cleared: bool,
     clock: Clock,
+    tally: Tally,
 }
 
 /// Every surface whose clock runs, by name, counted per surface.
@@ -607,7 +679,7 @@ fn bands(rect: IRect) -> impl Iterator<Item = IRect> {
 /// the same kind so its first frames write into pages already faulted in
 /// rather than fresh memfd and heap pages, a fault per 4 KiB.
 pub struct Kept {
-    pool: SlotPool,
+    pool: Option<SlotPool>,
     buffers: Vec<ShmBuffer>,
     dmabufs: Vec<crate::gpu::Buffer>,
     renderer: Renderer,
@@ -647,7 +719,7 @@ impl Kept {
                 libc::madvise(canvas_at as *mut libc::c_void, canvas_len, MADV_POPULATE_WRITE);
             }
         });
-        Some(Self { pool, buffers: Vec::new(), dmabufs: Vec::new(), renderer, pool_clean: true, drawn: None })
+        Some(Self { pool: Some(pool), buffers: Vec::new(), dmabufs: Vec::new(), renderer, pool_clean: true, drawn: None })
     }
 }
 
@@ -698,7 +770,8 @@ impl<R: Role> Surface<R> {
             scaler: Scaler::new(scale),
             layer,
             format: Format::of(shm),
-            pool: SlotPool::new(4096, shm).expect("wl_shm pool"),
+            shm: ShmGlobal::of(shm),
+            pool: None,
             buffers: Vec::new(),
             dmabufs: Vec::new(),
             renderer,
@@ -734,7 +807,26 @@ impl<R: Role> Surface<R> {
             audit: None,
             cleared: false,
             clock: Clock::new(name),
+            tally: Tally::new(name),
         }
+    }
+
+    /// The output this surface is on, for `debug dump`'s `render.memory`.
+    pub fn set_output(&self, output: String) {
+        self.tally.set(|h| h.output = Some(output));
+    }
+
+    /// What this surface holds now, into [`held`].
+    fn tally(&self) {
+        let (canvas, gpu) = (self.renderer.pixels(), self.renderer.is_gpu());
+        let canvas_bytes = if self.cleared { 0 } else { (canvas.0.max(0) as u64) * (canvas.1.max(0) as u64) * 4 };
+        let dmabuf_bytes = self.dmabufs.iter().chain(&self.retired_dmabuf).map(crate::gpu::Buffer::bytes).sum();
+        let dmabufs = self.dmabufs.len() + usize::from(self.retired_dmabuf.is_some());
+        let shm_pool_bytes = self.pool.as_ref().map_or(0, |p| p.len() as u64);
+        self.tally.set(|h| {
+            (h.gpu, h.canvas, h.canvas_bytes) = (gpu, canvas, canvas_bytes);
+            (h.dmabufs, h.dmabuf_bytes, h.shm_pool_bytes) = (dmabufs, dmabuf_bytes, shm_pool_bytes);
+        });
     }
 
     /// The owner's scene layout, timed off `wall` and the thread's CPU
@@ -874,7 +966,7 @@ impl<R: Role> Surface<R> {
     /// column, output tall) holds none of their memory. Once clear, it
     /// commits again only when `commit` asks, for state set beside the
     /// buffer (its layer, its input region).
-    pub fn present_clear<D: Dispatcher>(&mut self, size: (i32, i32), commit: bool, pixels: &Pixels, shm: &Shm, qh: &QueueHandle<D>) {
+    pub fn present_clear<D: Dispatcher>(&mut self, size: (i32, i32), commit: bool, pixels: &Pixels, qh: &QueueHandle<D>) {
         self.scaler.follow(self.layer.role_surface(), qh);
         if self.frame_pending || !self.configured {
             return;
@@ -909,14 +1001,13 @@ impl<R: Role> Surface<R> {
         self.front_view = None;
         self.buffers.clear();
         self.dmabufs.clear();
-        if let Ok(pool) = SlotPool::new(4096, shm) {
-            self.pool = pool;
-            self.pool_clean = true;
-        }
+        self.pool = None;
+        self.pool_clean = true;
         self.drawn = None;
         self.raster.clear();
         self.left.clear();
         self.renderer.resize(1, 1);
+        self.tally();
         trace::commit(
             self.name,
             self.commits,
@@ -1240,6 +1331,10 @@ impl<R: Role> Surface<R> {
         self.retired = None;
         self.retired_dmabuf = None;
         self.front_view = Some((scale, (size.w, size.h)));
+        if self.renderer.is_gpu() {
+            self.trim_dmabufs(if request { 3 } else { 2 });
+        }
+        self.tally();
 
         self.commits += 1;
         let (frame_us, frame_cpu_us) = self.frame_from.take().map_or((0, 0), |(at, cpu)| (at.elapsed().as_micros(), crate::thread_cpu_us() - cpu));
@@ -1285,13 +1380,11 @@ impl<R: Role> Surface<R> {
     /// frame's damage plus whatever that buffer missed meanwhile.
     fn fill_shm(&mut self, damage: &[IRect], size: IRect) -> usize {
         let (pw, ph) = self.renderer.pixels();
-        let at = match self.buffers.iter().position(|b| b.buffer.canvas(&mut self.pool).is_some()) {
+        let pool = self.pool.get_or_insert_with(|| SlotPool::new(4096, &self.shm).expect("wl_shm pool"));
+        let at = match self.buffers.iter().position(|b| b.buffer.canvas(pool).is_some()) {
             Some(at) => at,
             None => {
-                let (buffer, _) = self
-                    .pool
-                    .create_buffer(pw, ph, pw * 4, self.format.wl())
-                    .expect("wl_shm buffer");
+                let (buffer, _) = pool.create_buffer(pw, ph, pw * 4, self.format.wl()).expect("wl_shm buffer");
                 let stale = if self.pool_clean { self.drawn.into_iter().collect() } else { vec![size] };
                 self.buffers.push(ShmBuffer { buffer, stale });
                 self.buffers.len() - 1
@@ -1305,7 +1398,7 @@ impl<R: Role> Surface<R> {
         let stale = std::mem::take(&mut self.buffers[at].stale);
         let copy = self.copy_list(stale, damage, size);
         let target = &mut self.buffers[at];
-        let canvas = target.buffer.canvas(&mut self.pool).expect("released buffer");
+        let canvas = target.buffer.canvas(self.pool.as_mut().expect("the pool just made")).expect("released buffer");
         let stride = pw as usize;
         let k = self.opacity;
         // Premultiplied, so all four channels scale alike.
@@ -1373,6 +1466,21 @@ impl<R: Role> Surface<R> {
         Some(at)
     }
 
+    /// At most `keep` dmabufs, the front one and the released ones first:
+    /// one the compositor still holds is let go too, and it keeps the
+    /// memory it imported until it lets go of it.
+    fn trim_dmabufs(&mut self, keep: usize) {
+        let Some(mut front) = self.front else { return };
+        while self.dmabufs.len() > keep {
+            let Some(i) = (0..self.dmabufs.len()).filter(|&i| i != front).min_by_key(|&i| self.dmabufs[i].is_released()) else { break };
+            self.dmabufs.remove(i);
+            if i < front {
+                front -= 1;
+            }
+        }
+        self.front = Some(front);
+    }
+
     /// `stale` and `damage` as canvas pixels, a rect inside another dropped.
     fn copy_list(&self, mut copy: Vec<IRect>, damage: &[IRect], size: IRect) -> Vec<IRect> {
         copy.extend_from_slice(damage);
@@ -1390,6 +1498,9 @@ impl<R: Role> Surface<R> {
         let Some(mut renderer) = Renderer::gpu(1, 1) else { return };
         self.drop_buffers();
         self.retired_dmabuf = None;
+        self.retired = None;
+        self.pool = None;
+        self.pool_clean = true;
         renderer.set_scale(scale);
         renderer.resize(w, h);
         self.renderer = renderer;

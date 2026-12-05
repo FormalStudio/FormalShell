@@ -19,6 +19,14 @@ set -uo pipefail
 unit=$1
 shift
 
+# The fspec store's tools (the installed formalshell package dev/build.sh
+# links out of) reach PATH through /etc/profile.d, which an ssh command
+# session never reads.
+if [ -r /etc/profile.d/fspec-store.sh ]; then
+  . /etc/profile.d/fspec-store.sh
+  export PATH
+fi
+
 for stale in $(systemctl --user list-units --plain --no-legend --all 'fs-run-*.scope' | awk '{print $1}'); do
   systemctl --user stop "$stale" 2>/dev/null || true
 done

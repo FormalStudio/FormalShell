@@ -397,7 +397,7 @@ runs = ["--backdrop"]
 
 [[rule]]
 paths = ["crates/formalshell-rs/src/wayland/backdrop.rs"]
-runs = ["--backdrop", "--wallpaper", "--wallpaper-pair", "--sky", "--desktop-clock", "--lock"]
+runs = ["--backdrop", "--wallpaper", "--wallpaper-pair", "--sky", "--desktop-clock", "--lock", "--render-memory --backend gpu"]
 
 [[rule]]
 paths = ["crates/formalshell-rs/src/services/clock.rs"]
@@ -406,7 +406,7 @@ runs = ["--desktop-clock", "--lock"]
 # The sidebar's clock card draws its digits through the desktop clock's face and glass.
 [[rule]]
 paths = ["crates/fs-chrome/src/clock_face.rs", "crates/formalshell-rs/src/surfaces/desktop_clock.rs", "crates/formalshell-rs/src/wayland/desktop_clock.rs"]
-runs = ["--desktop-clock", "--lock", "--sidebar", "--sidebar --light"]
+runs = ["--desktop-clock", "--lock", "--sidebar", "--sidebar --light", "--render-memory --backend gpu"]
 
 [[rule]]
 paths = ["crates/fs-chrome/src/dither.rs"]
@@ -802,7 +802,13 @@ runs = ["--panel audio", "--panel calendar", "--panel weather", "--panel display
 
 [[rule]]
 paths = ["crates/formalshell-rs/src/gpu.rs"]
-runs = ["--render", "--menu", "--dump", "--backend gpu --menu"]
+runs = ["--render", "--menu", "--dump", "--backend gpu --menu", "--render-memory --backend gpu"]
+
+# The bar's window kept, cleared, under a fullscreen window, and the frame's
+# zones with it.
+[[rule]]
+paths = ["crates/formalshell-rs/src/wayland/heads.rs", "crates/formalshell-rs/src/wayland.rs", "crates/formalshell-rs/src/surfaces/bar/mod.rs"]
+runs = ["--fullscreen", "--multi-output", "--frame"]
 
 [[rule]]
 paths = ["dev/smoke.d/backend.sh"]

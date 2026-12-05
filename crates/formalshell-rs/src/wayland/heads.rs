@@ -41,32 +41,89 @@ pub(super) struct Head {
     pub kick: Option<PixelSurface>,
 }
 
-/// A bar with the layer surface and frame zones it is drawn on.
+/// What a bar's window is built for: a change in any of it builds the
+/// window again.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Placement {
+    edge: Edge,
+    framed: bool,
+    across: i32,
+    frame: u64,
+    /// Raised over a fullscreen window, reserving nothing.
+    over: bool,
+}
+
+impl Placement {
+    pub fn of(bar: &Bar, over: bool) -> Self {
+        Self { edge: bar.edge(), framed: bar.framed(), across: bar.across(), frame: bar.frame_thickness().to_bits(), over }
+    }
+}
+
+/// A bar with the layer surface and frame zones it is drawn on. Hidden
+/// under a fullscreen window the surface stays mapped as one clear pixel,
+/// so the edge it reserves never comes free and the output's other windows
+/// keep their size.
 pub struct BarWindow {
     pub bar: Bar,
     pub surface: Option<Surface>,
+    placed: Option<Placement>,
+    /// The reserving window, cleared, while one raised over a fullscreen
+    /// window draws the bar.
+    pub held: Option<(Surface, Placement)>,
     pub zones: Vec<(Edge, PixelSurface)>,
     pub dirty: bool,
 }
 
 impl BarWindow {
     fn new(bar: Bar) -> Self {
-        Self { bar, surface: None, zones: Vec::new(), dirty: true }
+        Self { bar, surface: None, placed: None, held: None, zones: Vec::new(), dirty: true }
     }
 
-    /// A freshly built window in place: the reserved zone and the input
-    /// region start over, as the compositor has seen neither.
-    pub fn mount(&mut self, surface: Surface, zones: Vec<(Edge, PixelSurface)>) {
+    /// Whether the window up is the one `want` asks for.
+    pub fn fits(&self, want: Placement) -> bool {
+        self.surface.is_some() && self.placed == Some(want)
+    }
+
+    /// The held window back in place when it is the one `want` asks for,
+    /// the raised one dropped.
+    pub fn restore(&mut self, want: Placement) -> bool {
+        if !self.held.as_ref().is_some_and(|(_, p)| *p == want) {
+            return false;
+        }
+        let (surface, placed) = self.held.take().expect("a held window");
         self.bar.reserved = self.bar.zone();
         self.bar.input_sent = None;
         self.surface = Some(surface);
-        self.zones = zones;
+        self.placed = Some(placed);
+        self.dirty = true;
+        true
+    }
+
+    /// A freshly built window in place: the reserved zone and the input
+    /// region start over, as the compositor has seen neither. One raised
+    /// over a fullscreen window holds the window it replaces, and its zones,
+    /// rather than let their edges come free.
+    pub fn mount(&mut self, surface: Surface, zones: Vec<(Edge, PixelSurface)>, placed: Placement) {
+        let old = self.surface.take().zip(self.placed);
+        match old {
+            Some(old) if placed.over && !old.1.over => self.held = Some(old),
+            _ => {
+                self.held = None;
+                self.zones = zones;
+            }
+        }
+        self.bar.reserved = self.bar.zone();
+        self.bar.input_sent = None;
+        self.surface = Some(surface);
+        self.placed = Some(placed);
         self.dirty = true;
     }
 
     /// The window gone, its bar kept.
     fn unmount(&mut self) {
         self.surface = None;
+        self.placed = None;
+        self.held = None;
         self.zones.clear();
         self.dirty = true;
     }
@@ -195,6 +252,11 @@ impl App {
                 s.dirty = true;
             }
         }
+    }
+
+    /// Every output's backdrop for `debug dump`'s `render.memory`.
+    pub(crate) fn backdrop_memory(&self) -> Vec<serde_json::Value> {
+        self.bars.heads.iter().filter_map(|h| h.backdrop.as_ref().map(|b| b.memory(self.output_name(&h.output)))).collect()
     }
 
     /// A bar built the way the live one is: its edge, its layout and theme.
@@ -351,7 +413,7 @@ impl App {
         let Some((w, h)) = head.catcher.as_ref().and_then(|c| c.size()) else { return };
         let Ok(region) = Region::new(&self.compositor) else { return };
         region.add(0, 0, w, h);
-        if let Some(s) = self.bars.spare(i).filter(|s| s.surface.is_some()) {
+        if let Some(s) = self.bars.spare(i).filter(|s| s.surface.is_some() && !s.bar.hidden()) {
             let t = s.bar.thickness();
             let band = match s.bar.edge() {
                 Edge::Top => IRect::new(0, 0, w, t),
@@ -409,19 +471,20 @@ impl App {
     }
 
     /// Head `i`'s spare window and zones as its output's fullscreen state
-    /// wants them.
+    /// wants them: built again only when its placement moved.
     pub(super) fn place_spare(&mut self, i: usize) {
         let Some(head) = self.bars.heads.get(i) else { return };
         let output = head.output.clone();
         let hidden = self.chrome().covered(&head.bar.bar.output);
         let win = &mut self.bars.heads[i].bar;
         win.bar.set_hidden(hidden);
-        if hidden {
-            win.unmount();
-        } else {
-            let (surface, zones) = self.build_chrome(&self.bars.heads[i].bar.bar, &output);
-            self.bars.heads[i].bar.mount(surface, zones);
+        win.dirty = true;
+        let want = Placement::of(&win.bar, false);
+        if win.fits(want) {
+            return;
         }
+        let (surface, zones) = self.build_chrome(&self.bars.heads[i].bar.bar, &output);
+        self.bars.heads[i].bar.mount(surface, zones, want);
     }
 
     pub(super) fn place_spares(&mut self) {
@@ -467,6 +530,18 @@ impl App {
         let mut moved = Vec::new();
         for (i, s) in self.bars.spares_mut() {
             let Some(surface) = &mut s.surface else { continue };
+            if s.bar.hidden() {
+                if s.dirty {
+                    s.bar.layout(&mut self.kit, &self.store, now);
+                    s.dirty = false;
+                    if Self::set_input_region_for(&self.compositor, &mut s.bar, surface) {
+                        moved.push(i);
+                    }
+                }
+                s.bar.scene.take_damage();
+                surface.present_clear((s.bar.scene.size.w, s.bar.scene.size.h), false, &self.pixels, &qh);
+                continue;
+            }
             let (t0, c0) = (Instant::now(), crate::thread_cpu_us());
             let animating = s.bar.animating(&self.kit, now);
             let stepping = animating || s.bar.marquee_due(&self.kit, now);

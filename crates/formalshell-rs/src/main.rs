@@ -70,7 +70,8 @@ fn main() {
     let (globals, mut queue) = registry_queue_init::<App>(&conn).expect("wl_registry");
     let qh = queue.handle();
     trace::phase("wayland");
-    gpu::resolve(settings::render_backend(&services::config::read_file()), &conn, &globals);
+    let config = services::config::read_file();
+    gpu::resolve(settings::render_backend(&config), settings::render_device(&config), &conn, &globals);
     trace::phase("render");
 
     let mut event_loop: EventLoop<'static, App> = EventLoop::try_new().expect("event loop");

@@ -516,23 +516,27 @@ impl App {
 
     /// The bar's window and the frame's zones as the config and the
     /// fullscreen state want them: re-created rather than re-anchored, so a
-    /// framed window and a strip never share a configure.
+    /// framed window and a strip never share a configure, and kept, cleared,
+    /// while a fullscreen window hides the bar.
     fn place_chrome(&mut self) {
         let hidden = self.bar_hides();
+        if hidden && !live!(self).bar.hidden() {
+            crate::trace::mapped(crate::trace::Surface::Bar, crate::trace::State::ClearedUnderFullscreen);
+        }
         live!(self).bar.set_hidden(hidden);
+        live!(self).dirty = true;
         self.sync_agents();
         if hidden {
-            if live!(self).surface.take().is_some() {
-                crate::trace::mapped(crate::trace::Surface::Bar, crate::trace::State::UnmappedUnderFullscreen);
-            }
-            live!(self).zones.clear();
             self.close_bar_cards();
             self.sync_join();
+        }
+        let want = heads::Placement::of(&live!(self).bar, self.reveal.shown);
+        if live!(self).fits(want) || live!(self).restore(want) {
             return;
         }
         let Some(output) = self.bar_wl().cloned() else { return };
         let (surface, zones) = self.build_chrome(&live!(self).bar, &output);
-        live!(self).mount(surface, zones);
+        live!(self).mount(surface, zones, want);
     }
 
     /// A bar's window on `output` and, for a framed one, the four zones
@@ -563,6 +567,7 @@ impl App {
         }
         layer.commit();
         let mut surface = Surface::new("bar", Backend::Gpu, layer, &self.shm, self.store.display.scales.on(output));
+        surface.set_output(self.output_name(output));
         surface.presize(bar.scene.size.w, bar.scene.size.h);
         let mut zones = Vec::new();
         if framed && !over {
@@ -570,7 +575,9 @@ impl App {
             for e in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
                 let zone = if e == edge { t } else { ft };
                 let size = if e.is_vertical() { (1, 0) } else { (0, 1) };
-                let ls = self.overlay_on("formalshell:frame-zone", Layer::Overlay, edge_anchor(e), size, zone, Some(output));
+                // Top, as an overlay layer that merely exists keeps Hyprland
+                // off direct scanout under a fullscreen window.
+                let ls = self.overlay_on("formalshell:frame-zone", Layer::Top, edge_anchor(e), size, zone, Some(output));
                 let ps = PixelSurface::new("frame-zone", ls, 0.0, &self.pixels, &self.qh);
                 zones.push((e, ps));
             }
@@ -607,6 +614,9 @@ impl App {
     fn sync_bar_input(&mut self) {
         let win = &mut live!(self);
         if win.surface.as_ref().is_some_and(|s| Self::set_input_region_for(&self.compositor, &mut win.bar, s)) {
+            if win.bar.hidden() {
+                crate::trace::mapped(crate::trace::Surface::Bar, crate::trace::State::InputEmpty);
+            }
             self.panel_dirty = true;
         }
     }
@@ -684,9 +694,6 @@ impl App {
     /// across to it on that present.
     pub fn gpu_up(&mut self) {
         crate::driver_threads_ahead();
-        for b in self.bars.heads.iter_mut().filter_map(|h| h.backdrop.as_mut()) {
-            b.repaint(&self.qh);
-        }
         live!(self).dirty = true;
         self.panel_dirty = true;
         self.toasts_dirty = true;
@@ -1126,6 +1133,9 @@ impl App {
             o.present(self, now);
         }
         crate::trace::step("step.owners", t);
+        if crate::surface::running().is_empty() {
+            crate::gpu::rest();
+        }
         // The rest of a sliced frame on the next turn, after whatever the
         // loop has waiting (the bar's callback first).
         let again = self.modals().any(Modal::rastering);
