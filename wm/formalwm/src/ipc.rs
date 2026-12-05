@@ -237,6 +237,8 @@ pub fn serve() -> Option<IpcServer> {
     server.handle(method::OUTPUTS_GET, |_| {
         serde_json::to_value(outputs()).map_err(|error| error.to_string())
     });
+    // Not in fs-wm-proto: an answer only the shell's debugging reads.
+    server.handle(crate::gpu::METHOD, |_| crate::gpu::get());
     server.handle(method::OUTPUTS_SET, |value| {
         let request = params::<proto::OutputSet>(value)?;
         if COMPOSITOR.output.get(&request.name).is_none() {

@@ -399,6 +399,7 @@ Pressed through wtype with FormalShell running and a recorder standing in for
 | An output that goes takes its workspaces to the first, and gets them and its view back | rig, unit | `outputs.sh`: a made output disabled and enabled again, and removed; `an_output_that_returns_shows_what_it_showed_and_takes_its_workspaces_back` |
 | The lid output | headless | as lines 95 to 114 above |
 | `xwayland_primary` | no | no Xwayland on the rig |
+| `renderDevice`: the GPU clients render on by default, `integrated`, `discrete` or a `/dev/dri` path, unless `SHOJI_RENDER_DEVICE` is set | unit | `a_host_names_the_gpu_clients_render_on`; the choice itself is ShojiWM's, read once at start |
 | Opacity 0.96 | rig | `host.sh` reloaded onto the g815's file: 45 45 45 over white, where 0.96 of the terminal's 36 and 0.04 of 255 is 44.8 |
 | `vrr = 2`: on while a window is fullscreen | rig, headless | `misc.sh`: asked of the core with a window fullscreen, not before and not after; headless the same on the second output |
 | `vrr = 3` on the desk and the panel: on for a fullscreen game only | rig, unit | `misc.sh` after a reload onto `vrr` 3: not for a plain window, a video or a photo, asked for `steam_app_1` by its rule |

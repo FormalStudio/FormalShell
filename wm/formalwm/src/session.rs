@@ -82,6 +82,15 @@ pub fn settings_dir() -> PathBuf {
         .join("formalwm")
 }
 
+/// The settings' `renderDevice`, read before the GPUs are opened; a
+/// `SHOJI_RENDER_DEVICE` in the environment is left to win.
+pub fn render_device() -> Option<String> {
+    if std::env::var_os("SHOJI_RENDER_DEVICE").is_some() {
+        return None;
+    }
+    load_settings(&settings_dir()).ok()?.render_device
+}
+
 /// `FORMALWM_START_LOCKED=1`, set by a login that asked for no password:
 /// nothing is drawn until the shell has locked and been unlocked. An
 /// environment variable, since the command line is the core's.

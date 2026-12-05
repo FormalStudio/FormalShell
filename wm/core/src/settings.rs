@@ -415,6 +415,7 @@ struct SettingsFile {
     outputs: Vec<OutputSettings>,
     lid_output: Option<String>,
     xwayland_primary: Option<String>,
+    render_device: Option<String>,
     opacity: f64,
     motion: Smear,
     direct_scanout: bool,
@@ -435,6 +436,7 @@ impl Default for SettingsFile {
             outputs: Vec::new(),
             lid_output: None,
             xwayland_primary: None,
+            render_device: None,
             opacity: 1.0,
             motion: Smear::default(),
             direct_scanout: true,
@@ -459,6 +461,9 @@ pub struct Settings {
     pub lid_output: Option<String>,
     /// The output XWayland calls primary.
     pub xwayland_primary: Option<String>,
+    /// The GPU clients render on by default where there are several:
+    /// `integrated`, `discrete` or a `/dev/dri` path. Read once, at start.
+    pub render_device: Option<String>,
     /// Every window's opacity, so the blur behind has something to show.
     pub opacity: f64,
     /// What speed does to a window's picture.
@@ -537,6 +542,14 @@ impl Settings {
             for number in output.workspaces.iter().chain(&output.default_workspace) {
                 workspace(*number, &at)?;
             }
+        }
+        if let Some(device) = &file.render_device
+            && !matches!(device.as_str(), "integrated" | "discrete")
+            && !device.starts_with("/dev/dri/")
+        {
+            return Err(format!(
+                "renderDevice: `{device}` is not integrated, discrete or a /dev/dri path"
+            ));
         }
         // `std::env::set_var` panics on each of these.
         for (name, value) in &file.env {
@@ -651,6 +664,7 @@ impl Settings {
             outputs: file.outputs,
             lid_output: file.lid_output,
             xwayland_primary: file.xwayland_primary,
+            render_device: file.render_device,
             opacity: file.opacity.clamp(0.0, 1.0),
             motion: file.motion,
             direct_scanout: file.direct_scanout,
@@ -1163,6 +1177,18 @@ mod tests {
                 "{bad} gave {error:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_host_names_the_gpu_clients_render_on() {
+        assert_eq!(Settings::parse("{}", None).unwrap().render_device, None);
+        for device in ["integrated", "discrete", "/dev/dri/renderD129"] {
+            let host = format!(r#"{{ "renderDevice": "{device}" }}"#);
+            let settings = Settings::parse("{}", Some(&host)).unwrap();
+            assert_eq!(settings.render_device.as_deref(), Some(device));
+        }
+        let error = Settings::parse(r#"{ "renderDevice": "nvidia" }"#, None).unwrap_err();
+        assert!(error.starts_with("renderDevice:"), "{error}");
     }
 
     #[test]

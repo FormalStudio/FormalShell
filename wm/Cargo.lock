@@ -1375,7 +1375,7 @@ checksum = "5e5032e24019045c762d3c0f28f5b6b8bbf38563a65908389bf7978758920897"
 [[package]]
 name = "macros"
 version = "0.1.0"
-source = "git+https://github.com/FormalSnake/xwayland-satellite.git?rev=979fbecf585fdf0a302c6c40265161c298c99019#979fbecf585fdf0a302c6c40265161c298c99019"
+source = "git+https://github.com/FormalSnake/xwayland-satellite.git?rev=7d1bd290b9ba344e5d59987d3755d6aa0e792306#7d1bd290b9ba344e5d59987d3755d6aa0e792306"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2170,7 +2170,7 @@ checksum = "0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64"
 [[package]]
 name = "shojiwm_lib"
 version = "0.1.0"
-source = "git+https://github.com/FormalSnake/ShojiWM.git?rev=75b8adb2c07cb79d332c38753c3e750d9ee14a96#75b8adb2c07cb79d332c38753c3e750d9ee14a96"
+source = "git+https://github.com/FormalSnake/ShojiWM.git?rev=91b0a76fbede55995635dc816370161c316bd1a3#91b0a76fbede55995635dc816370161c316bd1a3"
 dependencies = [
  "bitflags 2.11.0",
  "bumpalo",
@@ -2209,7 +2209,7 @@ dependencies = [
 [[package]]
 name = "shojiwm_rs"
 version = "0.1.0"
-source = "git+https://github.com/FormalSnake/ShojiWM.git?rev=75b8adb2c07cb79d332c38753c3e750d9ee14a96#75b8adb2c07cb79d332c38753c3e750d9ee14a96"
+source = "git+https://github.com/FormalSnake/ShojiWM.git?rev=91b0a76fbede55995635dc816370161c316bd1a3#91b0a76fbede55995635dc816370161c316bd1a3"
 dependencies = [
  "serde_json",
  "shojiwm_lib",
@@ -3052,8 +3052,7 @@ dependencies = [
 [[package]]
 name = "wayland-backend"
 version = "0.3.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "016ccf01d1c58b6f8999612813e17c9b2390f7d70671428869913310f83f54b8"
+source = "git+https://github.com/FormalSnake/wayland-rs?rev=b3c0422985f438244d8b116b8e5301af12fc39cd#b3c0422985f438244d8b116b8e5301af12fc39cd"
 dependencies = [
  "cc",
  "downcast-rs",
@@ -3203,8 +3202,7 @@ dependencies = [
 [[package]]
 name = "wayland-sys"
 version = "0.31.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d8eab23fefc9e41f8e841df4a9c707e8a8c4ed26e944ef69297184de2785e3be"
+source = "git+https://github.com/FormalSnake/wayland-rs?rev=b3c0422985f438244d8b116b8e5301af12fc39cd#b3c0422985f438244d8b116b8e5301af12fc39cd"
 dependencies = [
  "dlib",
  "libc",
@@ -3799,7 +3797,7 @@ dependencies = [
 [[package]]
 name = "wl_drm"
 version = "0.1.0"
-source = "git+https://github.com/FormalSnake/xwayland-satellite.git?rev=979fbecf585fdf0a302c6c40265161c298c99019#979fbecf585fdf0a302c6c40265161c298c99019"
+source = "git+https://github.com/FormalSnake/xwayland-satellite.git?rev=7d1bd290b9ba344e5d59987d3755d6aa0e792306#7d1bd290b9ba344e5d59987d3755d6aa0e792306"
 dependencies = [
  "wayland-client",
  "wayland-scanner",
@@ -3922,7 +3920,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 [[package]]
 name = "xwayland-satellite"
 version = "0.8.2"
-source = "git+https://github.com/FormalSnake/xwayland-satellite.git?rev=979fbecf585fdf0a302c6c40265161c298c99019#979fbecf585fdf0a302c6c40265161c298c99019"
+source = "git+https://github.com/FormalSnake/xwayland-satellite.git?rev=7d1bd290b9ba344e5d59987d3755d6aa0e792306#7d1bd290b9ba344e5d59987d3755d6aa0e792306"
 dependencies = [
  "ab_glyph",
  "anyhow",

@@ -7,6 +7,7 @@ mod drag;
 mod engine;
 mod focus;
 mod gestures;
+mod gpu;
 mod handover;
 #[cfg(test)]
 mod headless;
@@ -93,9 +94,13 @@ fn setup() {
 
 fn main() -> std::process::ExitCode {
     pip::add_fonts();
-    ConfigBuilder::new(setup)
+    let config = ConfigBuilder::new(setup)
         .name("formalwm")
         .asset_root(layers::install_assets())
-        .start_locked(session::starts_locked())
-        .run()
+        .start_locked(session::starts_locked());
+    match session::render_device() {
+        Some(device) => config.render_device(device),
+        None => config,
+    }
+    .run()
 }

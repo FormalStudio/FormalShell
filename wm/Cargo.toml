@@ -15,6 +15,12 @@ fs-wm-proto = { path = "../crates/fs-wm-proto" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+# The fork drops an event sent to a client libwayland is destroying instead
+# of panicking, and disconnects a client whose handler panics.
+[patch.crates-io]
+wayland-backend = { git = "https://github.com/FormalSnake/wayland-rs", rev = "b3c0422985f438244d8b116b8e5301af12fc39cd" }
+wayland-sys = { git = "https://github.com/FormalSnake/wayland-rs", rev = "b3c0422985f438244d8b116b8e5301af12fc39cd" }
+
 # ShojiWM's own iteration profile: optimized, no LTO, incremental.
 [profile.release-fast]
 inherits = "release"
