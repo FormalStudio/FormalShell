@@ -141,8 +141,8 @@ impl Content {
     }
 
     /// The compositor's word for a window where it has one, else what its
-    /// app id or first class names: Steam's `steam_app_<id>` and Proton's
-    /// `steam_proton` are games, as is anything gamescope runs.
+    /// app id or first class names: Wine's `steam_app_<id>`, `steam_proton`
+    /// and `<program>.exe` are games, as is anything gamescope runs.
     pub fn of(reported: &str, app_id: &str, initial_class: &str) -> Content {
         match Content::parse(reported) {
             Content::None if is_game_class(app_id) || is_game_class(initial_class) => Content::Game,
@@ -153,7 +153,8 @@ impl Content {
 
 fn is_game_class(class: &str) -> bool {
     let steam_app = class.strip_prefix("steam_app_").is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()));
-    steam_app || class == "steam_proton" || class == "gamescope"
+    let exe = class.len() > 4 && class.is_char_boundary(class.len() - 4) && class[class.len() - 4..].eq_ignore_ascii_case(".exe");
+    steam_app || exe || class == "steam_proton" || class == "gamescope"
 }
 
 /// The xdg-toplevel-tag atoll puts on every window of a Mac app.
@@ -196,13 +197,14 @@ mod tests {
     fn steam_proton_and_gamescope_are_games() {
         assert_eq!(Content::of("none", "steam_app_1091500", ""), Content::Game);
         assert_eq!(Content::of("", "steam_proton", ""), Content::Game);
+        assert_eq!(Content::of("", "fortniteclient-win64-shipping.exe", ""), Content::Game, "wine outside steam and epic");
         assert_eq!(Content::of("", "gamescope", ""), Content::Game);
         assert_eq!(Content::of("", "", "steam_app_42"), Content::Game, "the first class, for a game that renamed its window");
     }
 
     #[test]
     fn other_classes_are_not() {
-        for class in ["steam", "steam_app_", "steam_app_default", "steam_app_12a", "Steam_App_1", "foot", "mpv", ""] {
+        for class in ["steam", "steam_app_", "steam_app_default", "steam_app_12a", "Steam_App_1", ".exe", "foot", "mpv", ""] {
             assert_eq!(Content::of("none", class, ""), Content::None, "{class}");
         }
         assert_eq!(Content::of("bogus", "firefox", ""), Content::None);

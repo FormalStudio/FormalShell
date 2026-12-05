@@ -329,7 +329,7 @@ pub fn look_of(theme: &proto::Theme) -> Look {
 }
 
 /// What a window shows: the content its rule gives it, else the one its
-/// client declares.
+/// client declares, else a game for a Wine or gamescope app id.
 fn content_of(win: &Win) -> String {
     if let Some(ruled) = &win.effect.content {
         return ruled.clone();
@@ -338,6 +338,7 @@ fn content_of(win: &Win) -> String {
         Some(WindowContentType::Photo) => "photo",
         Some(WindowContentType::Video) => "video",
         Some(WindowContentType::Game) => "game",
+        None if rules::game_app_id(&win.handle.app_id().get_untracked().unwrap_or_default()) => "game",
         None => "",
     }
     .to_owned()

@@ -267,9 +267,39 @@ pub fn float_rect(
     Some(Rect::new(x.round(), y.round(), w.round(), h.round()))
 }
 
+/// Whether an app id is a game's when its client declares no content type.
+/// Wine names an X11 window after the program it runs: `steam_app_<id>`
+/// under Steam, else the program's `.exe` (Heroic, Lutris, umu), else
+/// `steam_proton` (Epic's launcher). Anything gamescope runs is one too.
+pub fn game_app_id(app_id: &str) -> bool {
+    let steam_app = app_id
+        .strip_prefix("steam_app_")
+        .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()));
+    let exe = app_id.len() > 4
+        && app_id.is_char_boundary(app_id.len() - 4)
+        && app_id[app_id.len() - 4..].eq_ignore_ascii_case(".exe");
+    steam_app || exe || app_id == "steam_proton" || app_id == "gamescope"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wine_and_gamescope_windows_are_games_whatever_launched_them() {
+        for app_id in [
+            "steam_app_1091500",
+            "steam_proton",
+            "fortniteclient-win64-shipping.exe",
+            "RocketLeague.EXE",
+            "gamescope",
+        ] {
+            assert!(game_app_id(app_id), "{app_id}");
+        }
+        for app_id in ["steam", "steam_app_", "steam_app_default", "steam_app_12a", ".exe", "foot", "firefox", ""] {
+            assert!(!game_app_id(app_id), "{app_id}");
+        }
+    }
 
     fn rule(app_id: Option<&str>, title: Option<&str>, effect: Effect) -> Rule {
         Rule {
