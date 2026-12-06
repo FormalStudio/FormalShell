@@ -8,7 +8,7 @@ use std::{
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     rc::Rc,
-    time::Instant,
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 use formalwm_core::{
@@ -40,6 +40,9 @@ use crate::{
 
 /// How long the cursor waits for the shell before it shows anyway.
 const SHELL_WAIT_MS: f64 = 10_000.0;
+
+/// How long the shell's layers stay at one spot of an output's `drift`.
+pub(crate) const DRIFT_STEP_MS: u64 = 120_000;
 
 /// What `outputs.set` asked for, on top of the settings.
 #[derive(Clone, Debug, Default)]
@@ -242,6 +245,22 @@ pub fn wants_vrr(output: &WaylandOutputSnapshot) -> bool {
     wants
 }
 
+/// Puts each output's layers where its `drift` has them now. The step is
+/// the wall clock's, so a restart or a reload goes on along the path
+/// instead of starting it over at the same corner.
+fn apply_drift() {
+    let step = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u64 / DRIFT_STEP_MS);
+    let settings = engine::settings();
+    for output in COMPOSITOR.output.state().get_untracked().into_values() {
+        let (x, y) = settings
+            .output_for(&facts(&output))
+            .map_or((0, 0), |entry| entry.drift_at(step));
+        COMPOSITOR.output.set_layer_drift(&output.name, x, y);
+    }
+}
+
 fn facts(output: &WaylandOutputSnapshot) -> OutputFacts<'_> {
     OutputFacts {
         name: &output.name,
@@ -426,7 +445,9 @@ pub fn setup() {
     COMPOSITOR
         .event
         .on_lid_switch(|_| COMPOSITOR.output.reconfigure());
+    set_interval(DRIFT_STEP_MS as f64, apply_drift);
     COMPOSITOR.event.on_output_change(|change| {
+        apply_drift();
         let added = !change.added.is_empty();
         enter(move |engine| {
             engine.sync_outputs();
@@ -460,6 +481,7 @@ pub fn setup() {
     COMPOSITOR.on_reload(|| engine::ask(Engine::reload));
 
     COMPOSITOR.on_enable(|_| {
+        apply_drift();
         enter(|engine| {
             engine.sync_outputs();
             engine.xwayland_primary();
@@ -650,11 +672,12 @@ impl Engine {
                 self.sync_outputs();
                 self.commit();
                 self.broadcast(event::CONFIG_RELOADED, json!({}));
-                // The compositor goes back to its own clear colour and
-                // drops the cursor override when it swaps a config; this
-                // runs after it has.
+                // The compositor goes back to its own clear colour, drops
+                // the cursor override and puts the layers back when it swaps
+                // a config; this runs after it has.
                 set_timeout(1.0, || {
                     black_desk();
+                    apply_drift();
                     enter(|engine| engine.apply_cursor());
                 });
                 Ok(())

@@ -178,6 +178,7 @@ and 2 of border.
 | `session.exit` | rig | `session2.sh`: socket gone, no `formalwm` left |
 | `config.reloaded`, `config.failed` | rig | `session.sh` |
 | `Output.vrr` | rig | `misc.sh`: false, true while a window is fullscreen under `vrr` 2, false again. It is what the engine asks of the core; the rig's connector cannot do VRR, and the core says so in the log each time it is asked |
+| An output's `drift` walks its Bottom, Top and Overlay layers, drawn and hit there, a pixel every 2 minutes off the wall clock; windows, the wallpaper and exclusive zones stay | headless, unit | `drift_moves_the_layers_of_the_output_that_asks` (TEST-1 at `drift` 3 on its path and hit there, TEST-2 still, a reload without it puts them back and one with it brings them out again); `drift_walks_the_whole_square_a_pixel_at_a_time`; ShojiWM's `a_drifted_layer_is_drawn_and_hit_at_its_offset` |
 | `Output` and `Theme` as the spec writes them | unit | `an_output_row_and_its_colour_read_as_the_spec_writes_them`, `a_partial_theme_keeps_the_defaults_for_the_rest`, `the_default_chrome_is_what_chrome_rs_writes` |
 
 ## Spec 4: overview

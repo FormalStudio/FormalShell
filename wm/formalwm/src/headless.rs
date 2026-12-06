@@ -6357,3 +6357,78 @@ fn a_float_that_keeps_its_aspect_takes_the_smaller_pull_of_a_corner() {
     assert_eq!(session.configured(&top), (210, 420));
     session.button(ButtonState::Released);
 }
+
+/// `drift` moves the layers of the output that asks for it to where the
+/// path is now, drawn and hit there, and leaves the other output's still;
+/// a reload that takes it out puts them back.
+#[test]
+fn drift_moves_the_layers_of_the_output_that_asks() {
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let entry = r#"{ "name": "TEST-1", "defaultWorkspace": 1 }"#;
+    let drifting = r#"{ "name": "TEST-1", "defaultWorkspace": 1, "drift": 3 }"#;
+    let host = HOST.replace(entry, drifting);
+    let step = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+            / crate::session::DRIFT_STEP_MS
+    };
+    let before = step();
+    let mut session = Session::new(
+        "drift",
+        &host,
+        &[test_display("TEST-1"), test_display("TEST-2")],
+    );
+    let after = step();
+    let drift_of = |session: &Session, name: &str| {
+        let output = session
+            .state
+            .space
+            .outputs()
+            .find(|output| output.name() == name)
+            .unwrap();
+        let drift = shojiwm_lib::layer_drift::output_layer_drift(output);
+        (drift.x, drift.y)
+    };
+    let walk = formalwm_core::settings::OutputSettings {
+        drift: 3,
+        ..Default::default()
+    };
+    let on_path = |drift: (i32, i32), before: u64, after: u64| {
+        drift == walk.drift_at(before) || drift == walk.drift_at(after)
+    };
+    let now = drift_of(&session, "TEST-1");
+    assert!(on_path(now, before, after), "{now:?}");
+    assert_eq!(drift_of(&session, "TEST-2"), (0, 0));
+
+    let (_layer, surface) = session.layer();
+    session.draw(&surface, WIDTH as i32, 40);
+    let at = (f64::from(now.0) + 500.0, f64::from(now.1) + 20.0);
+    let (hit, origin) = session.state.surface_under(at.into()).unwrap();
+    assert_eq!(
+        smithay::reexports::wayland_server::Resource::id(&hit).protocol_id(),
+        surface.id().protocol_id()
+    );
+    assert_eq!(origin, (f64::from(now.0), f64::from(now.1)).into());
+
+    let path = std::path::PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").unwrap())
+        .join("formalwm/host.json");
+    std::fs::write(&path, HOST).unwrap();
+    session.state.reload_decoration_runtime();
+    for _ in 0..40 {
+        session.roundtrip();
+    }
+    assert_eq!(drift_of(&session, "TEST-1"), (0, 0));
+
+    std::fs::write(&path, &host).unwrap();
+    let before = step();
+    session.state.reload_decoration_runtime();
+    for _ in 0..40 {
+        session.roundtrip();
+    }
+    let now = drift_of(&session, "TEST-1");
+    assert!(on_path(now, before, step()), "{now:?} after a reload");
+}

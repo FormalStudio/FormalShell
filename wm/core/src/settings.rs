@@ -136,6 +136,10 @@ pub struct OutputSettings {
     /// New tiles go under the focused one, in a column as wide as the
     /// output, instead of beside it: for a monitor taller than it is wide.
     pub stack: bool,
+    /// How many pixels each way the bars and the shell's other layers walk,
+    /// a pixel every few minutes, so they do not burn into an OLED panel.
+    /// Windows and the wallpaper stay. 0 keeps them still.
+    pub drift: u8,
 }
 
 /// What a connected output is, for matching.
@@ -211,6 +215,28 @@ impl OutputSettings {
             (3, Some(content)) => content == "game",
             _ => false,
         }
+    }
+
+    /// Where `drift` has the layers at `step`. The path snakes through the
+    /// rows of the square and back, a pixel per step, so it visits every
+    /// spot of it.
+    pub fn drift_at(&self, step: u64) -> (i32, i32) {
+        let reach = i64::from(self.drift);
+        if reach == 0 {
+            return (0, 0);
+        }
+        let side = 2 * reach + 1;
+        let spots = side * side;
+        let period = 2 * (spots - 1);
+        let along = (step % period as u64) as i64;
+        let spot = if along < spots { along } else { period - along };
+        let row = spot / side;
+        let column = if row % 2 == 0 {
+            spot % side
+        } else {
+            side - 1 - spot % side
+        };
+        ((column - reach) as i32, (row - reach) as i32)
     }
 }
 
@@ -1288,11 +1314,34 @@ mod tests {
         assert_eq!(settings.output_for(&panel).unwrap().scale, Some(1.25));
         assert_eq!(settings.output_for(&hdmi).unwrap().scale, Some(2.0));
         assert_eq!(settings.output_for(&other).unwrap().scale, Some(1.0));
+        assert_eq!(matched.drift, 0);
 
         let specs = settings.workspace_specs(&[desk, panel]);
         assert_eq!(specs[3].pin.as_deref(), Some("eDP-1"));
         assert_eq!(specs[7].pin.as_deref(), Some("eDP-1"));
         assert_eq!(specs[0].pin, None);
+    }
+
+    #[test]
+    fn drift_walks_the_whole_square_a_pixel_at_a_time() {
+        let text = r#"{ "outputs": [{ "description": "PNP(AOC) Q27G4ZDR", "drift": 3 }] }"#;
+        let settings = Settings::parse(text, None).unwrap();
+        let aoc = &settings.outputs[0];
+        assert_eq!(aoc.drift, 3);
+        assert!(Settings::parse(r#"{ "outputs": [{ "drift": -1 }] }"#, None).is_err());
+
+        let period = 2 * (7 * 7 - 1);
+        let path: Vec<(i32, i32)> = (0..=period).map(|step| aoc.drift_at(step)).collect();
+        assert_eq!(path[0], (-3, -3));
+        assert_eq!(path[0], path[period as usize]);
+        for pair in path.windows(2) {
+            let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
+            assert_eq!((x1 - x0).abs() + (y1 - y0).abs(), 1, "{pair:?}");
+        }
+        let visited: std::collections::BTreeSet<_> = path.iter().copied().collect();
+        assert_eq!(visited.len(), 49);
+        assert!(visited.iter().all(|&(x, y)| x.abs() <= 3 && y.abs() <= 3));
+        assert_eq!(OutputSettings::default().drift_at(12345), (0, 0));
     }
 
     #[test]
