@@ -173,8 +173,14 @@ pub enum ModeChoice {
 impl ModeChoice {
     /// Which of a monitor's modes (width, height, Hz) `highrr` takes.
     pub fn highest_refresh(modes: &[(i32, i32, f64)]) -> Option<(i32, i32, f64)> {
+        // Whole Hz first: an EDID lists 640x480 at 120.01 beside 2560x1440 at 120.00, and the
+        // hundredth must not outrank the pixels.
         let rank = |&(w, h, hz): &(i32, i32, f64)| {
-            ((hz * 1000.0).round() as i64, i64::from(w) * i64::from(h))
+            (
+                hz.round() as i64,
+                i64::from(w) * i64::from(h),
+                (hz * 1000.0).round() as i64,
+            )
         };
         modes.iter().copied().max_by_key(rank)
     }
@@ -1289,6 +1295,16 @@ mod tests {
         assert_eq!(
             ModeChoice::highest_refresh(&modes),
             Some((2560, 1440, 119.88))
+        );
+        let capped = [
+            (640, 480, 120.01),
+            (2560, 1440, 120.0),
+            (1920, 1080, 119.88),
+        ];
+        assert_eq!(
+            ModeChoice::highest_refresh(&capped),
+            Some((2560, 1440, 120.0)),
+            "a hundredth of a hertz does not outrank the pixels"
         );
         let unlisted = OutputSettings {
             mode: Some("highrr".to_owned()),
