@@ -58,6 +58,7 @@ fn fixture(name: &str) -> Reply {
         }
         "notifications" => Ok(notifications::status(&notifications::State::default(), (0.0, 0.0, false))),
         "no game" => Ok(crate::services::game::status(&crate::services::compositor::Snapshot::default())),
+        "no controller" => Ok(super::controller::snapshot(&Default::default(), &Default::default())),
         other => panic!("no fixture {other}"),
     }
 }

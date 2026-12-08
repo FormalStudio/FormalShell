@@ -101,6 +101,11 @@ target earbuds
   function select(key: string): string
   function recenter(): string
   function set(control: string, value: string): string
+target controller
+  function status(): string
+  function select(id: string): string
+  function recenter(): string
+  function set(control: string, value: string): string
 target display
   function scale(output: string, scale: real): string
   function mirror(output: string, source: string): string

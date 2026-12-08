@@ -23,6 +23,7 @@ pub mod audio;
 pub mod bluetooth;
 pub mod calendar;
 pub mod center;
+pub mod controller;
 pub mod display;
 pub mod earbuds;
 pub mod gallery;
@@ -444,6 +445,7 @@ pub fn build(id: PanelId, args: Args) -> Option<Box<dyn Panel>> {
         PanelId::Network => Box::new(network::Network::default()),
         PanelId::Bluetooth => Box::new(bluetooth::Bluetooth),
         PanelId::Earbuds => Box::new(earbuds::Earbuds::default()),
+        PanelId::Controller => Box::new(controller::Controller::default()),
         PanelId::Display => Box::new(display::Display),
         PanelId::Github => Box::new(github::Github),
         PanelId::Monitor => Box::new(monitor::Monitor),

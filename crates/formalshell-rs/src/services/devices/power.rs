@@ -1,5 +1,6 @@
 //! UPower through fs-upower: the laptop battery the bar reads off the
-//! display device and `OnBattery`.
+//! display device and `OnBattery`, and every peripheral's battery by its
+//! native path.
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -31,11 +32,22 @@ pub struct Battery {
     pub size_wh: f64,
 }
 
+/// A peripheral's battery (a controller's): whole percent and whether it
+/// charges.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Supply {
+    pub level: Percent,
+    pub state: DeviceState,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Power {
     /// None without a laptop battery (`isLaptopBattery`), which hides the cell.
     pub battery: Option<Battery>,
     pub on_battery: bool,
+    /// Batteries that do not power the machine, by UPower's native path
+    /// (the power_supply directory's name).
+    pub supplies: BTreeMap<String, Supply>,
 }
 
 fn battery(d: &Device, physical: Option<&Device>) -> Option<Battery> {
@@ -55,6 +67,11 @@ fn power(snapshot: Snapshot) -> Power {
     Power {
         battery: battery(&snapshot.display, devices.values().find(|d| d.is_laptop_battery())),
         on_battery: snapshot.on_battery,
+        supplies: devices
+            .values()
+            .filter(|d| !d.power_supply && !d.native_path.is_empty())
+            .map(|d| (d.native_path.clone(), Supply { level: d.percentage.round(), state: d.state }))
+            .collect(),
     }
 }
 

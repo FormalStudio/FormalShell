@@ -50,6 +50,10 @@ sources! {
     Earbuds,
     /// The AirPods' heart rate and head motion streams, the panel's alone.
     EarbudsSensors,
+    /// The connected game controllers: a cell or the panel.
+    Controller,
+    /// The shown controller's live input and outputs, the panel's alone.
+    ControllerInput,
     /// Every Bluetooth device, strangers included, and discovery.
     BluetoothDevices,
     /// The audio panel's device and stream lists.

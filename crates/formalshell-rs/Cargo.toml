@@ -31,6 +31,7 @@ fs-dbus = { path = "../fs-dbus" }
 fs-tray = { path = "../fs-tray" }
 fs-audio = { path = "../fs-audio", features = ["pipewire"] }
 fs-devices = { path = "../fs-devices" }
+fs-pad = { path = "../fs-pad" }
 fs-network = { path = "../fs-network" }
 fs-js = { path = "../fs-js" }
 fs-screensaver = { path = "../fs-screensaver" }

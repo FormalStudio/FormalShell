@@ -129,6 +129,9 @@ keys! {
     battery_show_percent: Option<bool> => BatteryShowPercent,
     overnight: Option<overnight::Record> => Overnight,
     lights: Option<lights::Record> => Lights,
+    /// The controller panel's manual lights, held on every pad while
+    /// `manual` is set.
+    controller_lights: Option<fs_pad::lights::Manual> => ControllerLights,
     hdr: Option<hdr::Wants> => Hdr,
     sidebar_collapsed: bool => SidebarCollapsed,
     /// The capture overlay's toggles (`services::capture::Prefs`).
@@ -163,7 +166,7 @@ macro_rules! whole {
     };
 }
 
-whole!(String, bool, i64, Value, Mode, overnight::Record, lights::Record, super::capture::Prefs);
+whole!(String, bool, i64, Value, Mode, overnight::Record, lights::Record, fs_pad::lights::Manual, super::capture::Prefs);
 
 impl<T: DeserializeOwned> Lenient for Vec<T> {
     fn read(value: Value) -> Option<Self> {
@@ -538,6 +541,24 @@ mod tests {
         "width": 2
     },
     "clockFormat": "h:mm AP",
+    "controllerLights": {
+        "brightness": 200,
+        "color": [
+            255,
+            32,
+            64
+        ],
+        "guide": 120,
+        "manual": true,
+        "mic": "pulse",
+        "players": [
+            true,
+            false,
+            false,
+            false,
+            true
+        ]
+    },
     "dnd": true,
     "dockPins": [
         "org.atoll.Stub"
@@ -641,6 +662,7 @@ mod tests {
     "calendarLifeExpectancy": 0,
     "capture": null,
     "clockFormat": "",
+    "controllerLights": null,
     "dnd": false,
     "dockPins": [],
     "earbudsFaces": {},

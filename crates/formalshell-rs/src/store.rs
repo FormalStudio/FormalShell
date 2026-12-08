@@ -3,7 +3,7 @@
 //! `App::apply`, which runs [`Store::apply`] and then what the change asks of
 //! services and surfaces.
 
-use crate::services::devices::{self, earbuds, network};
+use crate::services::devices::{self, controller, earbuds, network};
 use crate::services::info::{calendar, github, monitor, powerflow, procs, tailscale, update, usage, weather};
 use crate::services::{
     activity, agents, appicon, appmenu, barpaint, caffeinate, capture, clipboard, clipssh, clock, commands, config, depth, display,
@@ -86,6 +86,7 @@ slices! {
     audio: devices::Audio => Audio(devices::Audio) { set };
     power: devices::Power => Power(devices::Power) { set };
     earbuds: earbuds::Earbuds => Earbuds(earbuds::Diff);
+    controller: controller::State => Controller(controller::Diff);
     profiles: Option<fs_upower::ProfilesState> => Profiles(Option<fs_upower::ProfilesState>) { set };
     /// A saved Wi-Fi passphrase on its way to the launcher, which takes it.
     revealed: Option<network::Revealed> => Revealed(network::Revealed) { |slot, v| {

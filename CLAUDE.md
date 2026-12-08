@@ -624,6 +624,19 @@ committed outputs as JSON, which `dev/remote.sh`, `dev/vm.sh` and
   own edge moving right to left.
 - `console.sh` `--console`: the quake console parking on a special workspace
   and coming back with the same window id.
+- `controller.sh` `--controller` (vm_only): the controller cell and panel
+  over a USB DualSense `dev/uhid-dualsense.py` plays on /dev/uhid, bound by
+  the guest kernel's own hid-playstation: no pad and no cell first, then the
+  pad listed with motion, touchpad, hidraw and a 75% battery off UPower and
+  the cell in `bar room`; the panel open with rumble and hidraw writes, at
+  least 20 panel commits in 2s while the stub sweeps a stick, a stick, Cross,
+  R2 at 60%, a finger and a gyro turn read live off `controller status`;
+  `controller set` reaching the driver as the red lightbar, players 1 and 5
+  and both grip motors, and our own reports as the mute light, Weapon and
+  Resistance (the pad reporting both running); closing it putting the motors
+  and triggers back and committing nothing in 3s. Rest, live and Manual
+  frames pulled, with the 3D view's edge count, build time and the panel's
+  median render_us printed.
 - `deform.sh` `--deform`: a burst through one open ending on the card's
   resting box exactly three clocks later, the springs unwound. The table's
   curves never overshoot, so no frame past rest is asked for.

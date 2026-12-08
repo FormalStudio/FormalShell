@@ -25,6 +25,7 @@ pub mod client;
 mod debug;
 mod display;
 mod dock;
+mod controller;
 mod earbuds;
 mod gallery;
 mod game;
@@ -103,6 +104,7 @@ fn targets() -> Vec<Target<App>> {
         dock::target(),
         overnight::target(),
         earbuds::target(),
+        controller::target(),
         display::target(),
         display::hdr(),
         workspaces::target(),

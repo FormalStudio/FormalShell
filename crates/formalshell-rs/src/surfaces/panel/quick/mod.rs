@@ -971,6 +971,7 @@ impl Panel for QuickSettings {
             Topic::Audio,
             Topic::Power,
             Topic::Earbuds,
+            Topic::Controller,
             Topic::Profiles,
             Topic::Logind,
             Topic::Display,

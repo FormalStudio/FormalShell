@@ -108,6 +108,7 @@ const SERVICES: &[fn(&Ctx)] = &[
     devices::audio::start,
     devices::power::start,
     devices::earbuds::start,
+    devices::controller::start,
     display::start,
     tray::start,
     appmenu::start,
@@ -167,6 +168,7 @@ pub fn react(store: &Store, topic: Topic) -> Option<Diff> {
         Topic::State => {
             let data = &store.state.data;
             lights::record(data.lights.clone());
+            devices::controller::send(devices::controller::Cmd::Lights(data.controller_lights.clone()));
             Some(notifications::Op::Sync(data.dnd, data.reminders.clone()).into())
         }
         Topic::Theme => {

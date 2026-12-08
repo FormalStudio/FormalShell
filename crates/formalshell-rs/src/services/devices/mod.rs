@@ -7,6 +7,7 @@
 mod action;
 pub mod audio;
 pub mod bluetooth;
+pub mod controller;
 pub mod earbuds;
 pub mod headsets;
 pub mod network;

@@ -70,6 +70,8 @@ pub enum What {
     Scroll(f64, f64),
     /// The same off a touchpad, in content pixels, to land at once.
     Pan(f64, f64),
+    /// A held press moved this far since the last one, in surface pixels.
+    Drag(f64, f64),
 }
 
 /// The pointer button a click came from.
@@ -114,6 +116,9 @@ pub enum HitWhat {
     /// A region the wheel scrolls: a viewport along both axes (a
     /// workspace's miniature), or a pane the host moves itself (lyrics).
     Scroll,
+    /// A region a held press drags across both axes (a model to orbit); a
+    /// press let go without moving is a click.
+    Drag,
 }
 
 /// One keyboard stop, in reading order.
@@ -403,6 +408,7 @@ impl Ui {
             HitWhat::Switch(checked) => What::Toggle(!checked),
             HitWhat::Track(inset) => What::Fraction(track_fraction(hit.rect, inset, x)),
             HitWhat::Pick(i) => What::Pick(i),
+            HitWhat::Drag => What::Click,
             HitWhat::Hover | HitWhat::Scroll => return None,
         };
         Some(Event { on, what, button })

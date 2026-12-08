@@ -210,6 +210,7 @@
 --panel appmenu
 --panel bluetooth
 --panel earbuds
+--panel controller
 --panel iphone
 --panel media
 --panel github
@@ -219,6 +220,7 @@
 --panel display
 --panel monitor
 --panel trayoverflow
+--controller
 --device-routes
 --launcher-send
 --firefox-install

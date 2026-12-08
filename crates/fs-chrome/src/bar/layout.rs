@@ -62,13 +62,14 @@ pub enum Builtin {
     SystemUpdate,
     Chevron,
     Earbuds,
+    Controller,
     Display,
     Monitor,
     Iphone,
 }
 
 impl Builtin {
-    pub const ALL: [(Builtin, &'static str); 26] = [
+    pub const ALL: [(Builtin, &'static str); 27] = [
         (Builtin::Launcher, "launcher"),
         (Builtin::Workspaces, "workspaces"),
         (Builtin::ActiveWindow, "activeWindow"),
@@ -92,6 +93,7 @@ impl Builtin {
         (Builtin::SystemUpdate, "systemUpdate"),
         (Builtin::Chevron, "chevron"),
         (Builtin::Earbuds, "earbuds"),
+        (Builtin::Controller, "controller"),
         (Builtin::Display, "display"),
         (Builtin::Monitor, "monitor"),
         (Builtin::Iphone, "iphone"),
@@ -819,6 +821,7 @@ mod tests {
             "keyboardLayout",
             "systemUpdate",
             "earbuds",
+            "controller",
             "display",
             "monitor",
         ] {

@@ -203,7 +203,7 @@ programs.formalshell.settings.bar = {
 The default arrangement is exactly what you see above minus `custom:cpu`.
 Everything else is opt-in and never shows up until you name it: `chevron`,
 `github`, `usage`, `tailscale`, `visualizer`, `microphone`,
-`keyboardLayout`, `systemUpdate`, `earbuds`, `display`,
+`keyboardLayout`, `systemUpdate`, `earbuds`, `controller`, `display`,
 `monitor`, `iphone`.
 
 `bar.position` puts the strip on the `top` (the default), `bottom`, `left`
@@ -269,6 +269,7 @@ with `bar.widgets.<cell>.showLabel`:
 | `keyboardLayout` | the layout code | on |
 | `systemUpdate` | the summary | on |
 | `earbuds` | the worse bud's percentage | on |
+| `controller` | the pad's battery percentage | on |
 | `display` | a `Display` caption | off |
 | `monitor` | the CPU and memory figures | off |
 | `iphone` | the phone's name | on |
@@ -518,6 +519,11 @@ stay `?`.
 for the active device. The case is left out of that number (a full case next
 to a dead bud would read backwards) but joins the tooltip. Until a bud
 reports a level the cell is hidden, so a host with no earbuds pays nothing.
+
+**Controller** shows a gamepad glyph and the shown pad's battery as `NN%`
+while a game controller is connected (a DualSense, an Xbox pad, or anything
+the kernel lists as a gamepad), and is hidden otherwise. The battery comes
+from UPower and the pad's arrival from `/dev/input`, so nothing is polled.
 
 **Display** is a single monitor glyph that opens the display panel. It is
 always visible once placed.
@@ -2173,6 +2179,7 @@ anchor to, it hangs at the end of the bar's line.
 | `systemupdate` | `flake.lock` plus one probe per input | `systemUpdate` |
 | `display` | the compositor's own output list | `display` |
 | `earbuds` | the librepods daemon (AirPods), `nothingctl` (Nothing and CMF), `openscq30` (Soundcore), `earbuds` (Samsung Galaxy Buds) | `earbuds` |
+| `controller` | the pad's evdev, hidraw and LED nodes, UPower for its battery | `controller` |
 | `iphone` | `omarchy-iphone-bridge` and `omarchy-iphone-ams` | `iphone` |
 | `monitor` | `/proc`, `/sys/class/drm`, `nvidia-smi` | `monitor` |
 | `trayoverflow` | the tray's second bar | `tray` (the dots toggle) |
@@ -2382,6 +2389,27 @@ never stops it. That daemon also pauses media when a bud comes out and
 switches the PulseAudio sink; turn those off with
 `earbuds config set auto-pause off` and `earbuds config set smart-sink off`.
 
+**Controller** is a game controller tester. The pad is drawn in 3D as it
+moves: sticks tilt, triggers travel, buttons sink, and a pad with motion
+sensors turns with your hands. Drag the model to orbit it, double-click to
+put the camera back, and `Level` takes the pose you hold now as flat. Under it
+sit both sticks, the triggers, a chip per button lit while held, a DualSense's
+touchpad with its fingers, and the gyro and accelerometer readings. The panel
+draws frames only while the pad moves.
+
+`Lights` on Auto writes nothing and shows what the kernel last set. Manual
+holds the lightbar colour (the wallpaper's colour first) and brightness, the
+five player lights, a DualSense's mute light (Off, On or Pulse) and an Xbox
+guide button's brightness on every pad now and on each one that connects
+while the shell runs. The choice lives in state.json. `Rumble` drives the
+grip motors, and over Bluetooth an Xbox pad's trigger motors too. A DualSense
+gets `Adaptive triggers`: Off, Resistance, Slope, Weapon or Vibration per
+trigger, with their parameters, and what the pad reports running. Rumble and
+trigger effects stop when the panel closes. Writing the lights and effects
+needs write access to the pad's LED and hidraw nodes, which the desktop's
+udev rules give the seat's user; without it the panel says which node it
+could not open. The 3D models are CC BY 4.0, credited at the panel's foot.
+
 ### The main display
 
 `display.outputPriority` names which screen the shell treats as the main one,
@@ -2434,6 +2462,7 @@ no stale position.
 | `systemupdate` | Re-check the inputs | none | Move the cursor | inputs / check |
 | `tailscale` | Toggle the connection, or copy the row's IP | none | Move the cursor | none |
 | `earbuds` | The row's own action: pick the device, set the noise mode, toggle a switch, set ear detection | none | Move the ring in a group, or a level by its step | none |
+| `controller` | The row's own action: next pad, Level, a lightbar swatch, Stop the rumble, open an effect list | none | Walk Auto and Manual or the mute light, or a level by its step | none |
 
 `audio` also takes `m` to mute the row under the cursor.
 
@@ -2528,6 +2557,21 @@ fs earbuds set eq bass            # Galaxy Buds: normal | bass | soft | dynamic 
 value is checked against that control and then against the backend's own
 allow-list before anything is sent, so an unknown value or a missing control
 comes back as `error: <reason>`.
+
+Controller:
+
+```sh
+fs controller status                  # the pads, the shown one's live readings while the panel is open
+fs controller select <id>             # show this pad
+fs controller recenter                # take the pad's pose now as flat
+fs controller set lights manual       # auto | manual
+fs controller set color ff2040        # the lightbar, while lights are manual
+fs controller set brightness 200      # 0-255, also guide for an Xbox pad's guide button
+fs controller set players 135         # the lit player lights, or none
+fs controller set mic pulse           # DualSense: off | on | pulse
+fs controller set rumble-left 0.5     # 0-1, also rumble-right, rumble-lt and rumble-rt; panel open only
+fs controller set trigger-right weapon # DualSense: off | resistance | slope | weapon | vibration; panel open only
+```
 
 The `display` and `hdr` targets are under [Display outputs](#display-outputs)
 and [HDR](#hdr).

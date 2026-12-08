@@ -1088,6 +1088,7 @@ dependencies = [
  "fs-mpris",
  "fs-network",
  "fs-notifd",
+ "fs-pad",
  "fs-screensaver",
  "fs-system",
  "fs-theme",
@@ -1329,6 +1330,15 @@ dependencies = [
  "fs-types",
  "futures-lite",
  "zbus",
+]
+
+[[package]]
+name = "fs-pad"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

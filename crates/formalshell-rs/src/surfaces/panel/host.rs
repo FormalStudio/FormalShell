@@ -234,6 +234,13 @@ pub fn drive(module: &mut dyn Panel, cursor: &mut Cursor, stops: &[ui::Stop], na
     if walked { Driven::Walked } else { Driven::Done }
 }
 
+/// A held press the pointer's moves go to: a track's value, or a free
+/// drag's steps.
+enum Drag {
+    Track { path: String, rect: IRect, inset: f64 },
+    Free { path: String, at: (f64, f64), moved: bool },
+}
+
 struct Handoff {
     from: Rect,
     travel: Animated,
@@ -273,7 +280,7 @@ pub struct Host {
     /// The keyboard's prime: Exclusive until this moment, then OnDemand.
     pub prime_until: Option<Instant>,
     pressed: Option<String>,
-    dragging: Option<(String, IRect, f64)>,
+    dragging: Option<Drag>,
     pub wake: Option<Instant>,
     /// The last draw's content had a tween or a rim still landing, rather
     /// than only a loop asking for frames.
@@ -860,11 +867,23 @@ impl Host {
     /// The pointer moved, or left (`None`). True when what is under it
     /// changed.
     pub fn pointer(&mut self, at: Option<(f64, f64)>, store: &Store, runtime: &Runtime) -> bool {
-        if let (Some((path, rect, inset)), Some((x, _))) = (self.dragging.clone(), at) {
-            if let Some(on) = self.body.hits.iter().chain(self.head.hits.iter()).find(|h| h.path == path).and_then(|h| h.on.clone()) {
-                let f = ui::track_fraction(rect, inset, x);
+        let mut dragged = false;
+        if let (Some(drag), Some((x, y))) = (self.dragging.as_mut(), at) {
+            let (path, what) = match drag {
+                Drag::Track { path, rect, inset } => (path.clone(), Some(What::Fraction(ui::track_fraction(*rect, *inset, x)))),
+                Drag::Free { path, at, moved } => {
+                    let (dx, dy) = (x - at.0, y - at.1);
+                    *at = (x, y);
+                    *moved |= dx != 0.0 || dy != 0.0;
+                    dragged = *moved;
+                    (path.clone(), (dx != 0.0 || dy != 0.0).then_some(What::Drag(dx, dy)))
+                }
+            };
+            if let Some(what) = what
+                && let Some(on) = self.body.hits.iter().chain(self.head.hits.iter()).find(|h| h.path == path).and_then(|h| h.on.clone())
+            {
                 let mut fx = Effect::new(store, runtime);
-                self.module.event(&Event { on, what: What::Fraction(f), button: Button::Left }, &mut fx);
+                self.module.event(&Event { on, what, button: Button::Left }, &mut fx);
                 fx.none("drag");
             }
         }
@@ -874,7 +893,7 @@ impl Host {
             Some((false, h)) => (None, Some(h.path.clone())),
             None => (None, None),
         };
-        let changed = self.body.hover != body_hover || self.head.hover != head_hover;
+        let changed = dragged || self.body.hover != body_hover || self.head.hover != head_hover;
         let before = self.hovered_stop();
         self.body.hover = body_hover;
         self.head.hover = head_hover;
@@ -915,15 +934,18 @@ impl Host {
         self.pressed = hit.as_ref().map(|(_, h)| h.path.clone());
         self.body.pressed = self.pressed.clone();
         self.head.pressed = self.pressed.clone();
-        if let Some((_, h)) = hit
-            && let ui::HitWhat::Track(inset) = h.what
-        {
-            self.dragging = Some((h.path.clone(), h.rect, inset));
-            if let Some(e) = Ui::event(&h, x, Button::Left) {
-                let mut fx = Effect::new(store, runtime);
-                self.module.event(&e, &mut fx);
-                fx.none("press");
+        let Some((_, h)) = hit else { return };
+        match h.what {
+            ui::HitWhat::Drag => self.dragging = Some(Drag::Free { path: h.path.clone(), at: (x, y), moved: false }),
+            ui::HitWhat::Track(inset) => {
+                self.dragging = Some(Drag::Track { path: h.path.clone(), rect: h.rect, inset });
+                if let Some(e) = Ui::event(&h, x, Button::Left) {
+                    let mut fx = Effect::new(store, runtime);
+                    self.module.event(&e, &mut fx);
+                    fx.none("press");
+                }
             }
+            _ => {}
         }
     }
 
@@ -931,7 +953,8 @@ impl Host {
         let pressed = self.pressed.take();
         self.body.pressed = None;
         self.head.pressed = None;
-        if self.dragging.take().is_some() {
+        // A free drag let go where it was pressed is a click.
+        if self.dragging.take().is_some_and(|d| !matches!(d, Drag::Free { moved: false, .. })) {
             return Vec::new();
         }
         let hit = self.hit_at(x, y);
