@@ -2170,7 +2170,7 @@ checksum = "0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64"
 [[package]]
 name = "shojiwm_lib"
 version = "0.1.0"
-source = "git+https://github.com/FormalSnake/ShojiWM.git?rev=0deee69c56295a577159ab329aca9f811e4ae711#0deee69c56295a577159ab329aca9f811e4ae711"
+source = "git+https://github.com/FormalSnake/ShojiWM.git?rev=9744415f86af5bd2fe8e8e7a576b9827759e4185#9744415f86af5bd2fe8e8e7a576b9827759e4185"
 dependencies = [
  "bitflags 2.11.0",
  "bumpalo",
@@ -2209,7 +2209,7 @@ dependencies = [
 [[package]]
 name = "shojiwm_rs"
 version = "0.1.0"
-source = "git+https://github.com/FormalSnake/ShojiWM.git?rev=0deee69c56295a577159ab329aca9f811e4ae711#0deee69c56295a577159ab329aca9f811e4ae711"
+source = "git+https://github.com/FormalSnake/ShojiWM.git?rev=9744415f86af5bd2fe8e8e7a576b9827759e4185#9744415f86af5bd2fe8e8e7a576b9827759e4185"
 dependencies = [
  "serde_json",
  "shojiwm_lib",
@@ -2281,7 +2281,7 @@ checksum = "67b1b7a3b5fe4f1376887184045fcf45c69e92af734b7aaddc05fb777b6fbd03"
 [[package]]
 name = "smithay"
 version = "0.7.0"
-source = "git+https://github.com/FormalSnake/smithay.git?rev=8749b334461ab54174b635c84da02fda55076dca#8749b334461ab54174b635c84da02fda55076dca"
+source = "git+https://github.com/FormalSnake/smithay.git?rev=5f0e6ebf79d2f3f22a37c321ffc4778af7101bbc#5f0e6ebf79d2f3f22a37c321ffc4778af7101bbc"
 dependencies = [
  "aliasable",
  "appendlist",
@@ -2363,7 +2363,7 @@ dependencies = [
 [[package]]
 name = "smithay-drm-extras"
 version = "0.1.0"
-source = "git+https://github.com/FormalSnake/smithay.git?rev=8749b334461ab54174b635c84da02fda55076dca#8749b334461ab54174b635c84da02fda55076dca"
+source = "git+https://github.com/FormalSnake/smithay.git?rev=5f0e6ebf79d2f3f22a37c321ffc4778af7101bbc#5f0e6ebf79d2f3f22a37c321ffc4778af7101bbc"
 dependencies = [
  "drm",
 ]
