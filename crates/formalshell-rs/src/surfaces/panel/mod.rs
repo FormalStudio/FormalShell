@@ -24,7 +24,6 @@ pub mod bluetooth;
 pub mod calendar;
 pub mod center;
 pub mod display;
-pub mod dualsense;
 pub mod earbuds;
 pub mod gallery;
 pub mod github;
@@ -444,7 +443,6 @@ pub fn build(id: PanelId, args: Args) -> Option<Box<dyn Panel>> {
         PanelId::Weather => Box::new(weather::Weather),
         PanelId::Network => Box::new(network::Network::default()),
         PanelId::Bluetooth => Box::new(bluetooth::Bluetooth),
-        PanelId::Dualsense => Box::new(dualsense::Dualsense),
         PanelId::Earbuds => Box::new(earbuds::Earbuds::default()),
         PanelId::Display => Box::new(display::Display),
         PanelId::Github => Box::new(github::Github),

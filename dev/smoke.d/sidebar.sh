@@ -101,7 +101,7 @@ leg_sidebar_fixture() {
   settings_pin '.layout = "sidebar"'
   # The owner's right region (spec modules/linux/home/.config/formalshell),
   # so quick settings carries the info tiles it carries on his laptops.
-  sidebar_rider || settings_pin '.bar.layout.right = ["display", "dualsense", "tailscale", "github", "usage", "chevron", "tray", "weather", "battery", "earbuds", "iphone", "audio", "network", "bluetooth", "bell", "indicators"]'
+  sidebar_rider || settings_pin '.bar.layout.right = ["display", "tailscale", "github", "usage", "chevron", "tray", "weather", "battery", "earbuds", "iphone", "audio", "network", "bluetooth", "bell", "indicators"]'
   "$ffmpeg_bin" -nostdin -loglevel error -f lavfi -i "anullsrc=r=48000:cl=stereo" -t 30 \
     -metadata "title=Sidebar Card" -metadata "artist=FormalShell" -c:a flac -y "$sidebar_track"
   sidebar_clock_case || return 0

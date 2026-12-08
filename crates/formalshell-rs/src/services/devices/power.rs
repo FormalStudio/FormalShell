@@ -1,18 +1,12 @@
 //! UPower through fs-upower: the laptop battery the bar reads off the
-//! display device, `OnBattery`, and the DualSense battery. hid-playstation's
-//! `ps-controller-battery-<MAC>` supply is one of UPower's own devices, so
-//! the controller arrives and changes on UPower's signals rather than on
-//! a 30 second sysfs poll.
+//! display device and `OnBattery`.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use async_io::Timer;
 use async_lock::OnceCell;
 
-use fs_system::dualsense::{self, Supply};
 use fs_types::Percent;
 use fs_upower::{Device, DeviceState, PowerProfiles, Profile, Snapshot, UPower};
 use futures_lite::StreamExt;
@@ -42,8 +36,6 @@ pub struct Power {
     /// None without a laptop battery (`isLaptopBattery`), which hides the cell.
     pub battery: Option<Battery>,
     pub on_battery: bool,
-    /// None while no DualSense is connected.
-    pub dualsense: Option<Supply>,
 }
 
 fn battery(d: &Device, physical: Option<&Device>) -> Option<Battery> {
@@ -58,23 +50,15 @@ fn battery(d: &Device, physical: Option<&Device>) -> Option<Battery> {
     })
 }
 
-/// First match wins.
-fn dualsense(devices: &BTreeMap<String, Device>) -> Option<Supply> {
-    let d = devices.values().find(|d| d.native_path.starts_with("ps-controller-battery-") && d.is_present)?;
-    Some(Supply::new(d.percentage.round(), d.state))
-}
-
 fn power(snapshot: Snapshot) -> Power {
     let devices: BTreeMap<String, Device> = snapshot.devices.into_iter().map(|d| (d.path.to_string(), d)).collect();
     Power {
         battery: battery(&snapshot.display, devices.values().find(|d| d.is_laptop_battery())),
         on_battery: snapshot.on_battery,
-        dualsense: dualsense(&devices),
     }
 }
 
-/// UPower's devices and power-profiles-daemon; the DualSense's lights are
-/// a poll of their own ([`lights`]).
+/// UPower's devices and power-profiles-daemon.
 pub fn start(ctx: &Ctx) {
     ctx.spawn(run(ctx.clone()));
     ctx.spawn(run_profiles(ctx.clone()));
@@ -97,50 +81,6 @@ async fn run(ctx: Ctx) {
             shown = Some(now.clone());
             publish(now);
         }
-    }
-}
-
-/// The DualSense's lightbar colour and lit player LEDs, which sysfs alone
-/// holds and nothing signals. Read while the DualSense panel is open, on
-/// open and then every 30 seconds.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Lights {
-    pub lightbar: Option<String>,
-    /// None while no lightbar node exists to find the LEDs beside.
-    pub player_leds: Option<usize>,
-}
-
-const LIGHTS_POLL: Duration = Duration::from_secs(30);
-
-fn first_dir(dir: &str, matches: impl Fn(&str) -> bool) -> Option<PathBuf> {
-    let mut names: Vec<String> = std::fs::read_dir(dir)
-        .ok()?
-        .filter_map(|e| e.ok())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| matches(n))
-        .collect();
-    names.sort();
-    names.first().map(|n| Path::new(dir).join(n))
-}
-
-fn read_lights() -> Lights {
-    let Some(led) = first_dir("/sys/class/leds", |n| n.starts_with("input") && n.ends_with(":rgb:indicator")) else {
-        return Lights::default();
-    };
-    let rgb = std::fs::read_to_string(led.join("multi_intensity")).ok();
-    let base = led.to_string_lossy().trim_end_matches(":rgb:indicator").to_owned();
-    let pips: Vec<Option<String>> = (1..=5).map(|i| std::fs::read_to_string(format!("{base}:white:player-{i}/brightness")).ok()).collect();
-    let pips: Vec<Option<&str>> = pips.iter().map(|p| p.as_deref()).collect();
-    Lights { lightbar: dualsense::parse_lightbar(rgb.as_deref()), player_leds: Some(dualsense::parse_player_leds(Some(&pips))) }
-}
-
-/// `Source::PadLights`: the panel's open reads at once, then every
-/// [`LIGHTS_POLL`].
-pub async fn lights(ctx: Ctx) {
-    loop {
-        let lights = ctx.pool().run(read_lights).await.unwrap_or_default();
-        ctx.publish(store::Diff::PadLights(lights));
-        Timer::after(LIGHTS_POLL).await;
     }
 }
 

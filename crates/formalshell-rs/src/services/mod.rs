@@ -201,7 +201,6 @@ pub fn react(store: &Store, topic: Topic) -> Option<Diff> {
         | Topic::Audio
         | Topic::Power
         | Topic::Earbuds
-        | Topic::PadLights
         | Topic::Profiles
         | Topic::Revealed
         | Topic::Logind => battery::check(store),

@@ -27,7 +27,6 @@ pub enum PanelId {
     Bluetooth,
     Earbuds,
     Iphone,
-    Dualsense,
     Power,
     Weather,
     Media,
@@ -96,10 +95,10 @@ const fn page(id: &'static str, title: &'static str, icon: &'static str) -> Desc
 }
 
 impl PanelId {
-    pub const ALL: [PanelId; 27] = {
+    pub const ALL: [PanelId; 26] = {
         use PanelId::*;
         [
-            Activity, AppMenu, Audio, Calendar, Network, Bluetooth, Earbuds, Iphone, Dualsense, Power, Weather, Media, Github, Usage, Tailscale, SystemUpdate,
+            Activity, AppMenu, Audio, Calendar, Network, Bluetooth, Earbuds, Iphone, Power, Weather, Media, Github, Usage, Tailscale, SystemUpdate,
             Display, Monitor, TrayOverflow, Radio, Info, Settings, SettingsAppearance, SettingsBar, SettingsDesktop, SettingsSystem, QuickSettings,
         ]
     };
@@ -115,7 +114,6 @@ impl PanelId {
             PanelId::Bluetooth => card("bluetooth", "Bluetooth", "bluetooth", &[B::Bluetooth]),
             PanelId::Earbuds => Descriptor { width: Width::Wide, ..card("earbuds", "Earbuds", "headphones", &[B::Earbuds]) },
             PanelId::Iphone => card("iphone", "iPhone", "smartphone", &[B::Iphone]),
-            PanelId::Dualsense => card("dualsense", "DualSense", "gamepad-2", &[B::Dualsense]),
             PanelId::Power => Descriptor { width: Width::Narrow, ..card("power", "Power", "battery", &[B::Battery]) },
             PanelId::Weather => card("weather", "Weather", "sun", &[B::Weather]),
             PanelId::Media => Descriptor { width: Width::Wide, ..card("media", "Media", "music", &[B::NowPlaying]) },

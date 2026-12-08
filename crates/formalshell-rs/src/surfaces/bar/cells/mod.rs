@@ -13,7 +13,6 @@ mod bluetooth;
 pub mod chevron;
 pub(crate) mod clock;
 mod display;
-mod dualsense;
 mod earbuds;
 mod command;
 mod github;
@@ -61,7 +60,6 @@ pub fn build(entry: &Entry, region_entries: &[Entry]) -> Vec<Box<dyn Cell>> {
             Builtin::Microphone => Box::new(mic::Mic::default()),
             Builtin::Earbuds => Box::new(earbuds::Earbuds::new()),
             Builtin::Display => Box::new(display::Display::default()),
-            Builtin::Dualsense => Box::new(dualsense::Dualsense::default()),
             Builtin::Visualizer => Box::new(visualizer::Visualizer::default()),
             Builtin::Weather => Box::new(weather::Weather::default()),
             Builtin::Github => Box::new(github::Github::default()),

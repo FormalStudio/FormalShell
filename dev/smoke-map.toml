@@ -819,10 +819,6 @@ paths = ["crates/fs-system/src/keyboard.rs", "crates/formalshell-rs/src/services
 runs = ["--bar-layout"]
 
 [[rule]]
-paths = ["crates/fs-system/src/dualsense.rs", "crates/formalshell-rs/src/surfaces/panel/dualsense.rs", "crates/formalshell-rs/src/surfaces/bar/cells/dualsense.rs"]
-runs = ["--gallery"]
-
-[[rule]]
 paths = ["crates/fs-system/src/**"]
 runs = ["--gpu", "--monitor"]
 

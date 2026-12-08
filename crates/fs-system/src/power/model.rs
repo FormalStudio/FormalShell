@@ -27,8 +27,6 @@ impl Thresholds {
     /// The laptop's defaults under `battery.warnPercent` and
     /// `battery.criticalPercent`.
     pub const LAPTOP: Self = Self { warn: Percent::whole(10), critical: Percent::whole(5) };
-    /// The retired `dualsense-bar` command module's.
-    pub const DUALSENSE: Self = Self { warn: Percent::whole(20), critical: Percent::whole(10) };
     /// The headset card's ring, at the laptop's defaults; it draws one ink
     /// for both.
     pub const HEADSET: Self = Self { warn: Percent::whole(10), critical: Percent::whole(5) };
@@ -306,14 +304,13 @@ mod tests {
     fn each_device_keeps_its_lines() {
         let lines = |t: Thresholds| (t.warn.as_percent(), t.critical.as_percent());
         assert_eq!(lines(Thresholds::LAPTOP), (10.0, 5.0));
-        assert_eq!(lines(Thresholds::DUALSENSE), (20.0, 10.0));
         assert_eq!(lines(Thresholds::HEADSET), (10.0, 5.0));
         assert_eq!(lines(Thresholds::LAPTOP.with(Some(30.0), None)), (30.0, 5.0));
     }
 
     #[test]
     fn low_is_at_or_under_each_line() {
-        let t = Thresholds::DUALSENSE;
+        let t = Thresholds { warn: Percent::whole(20), critical: Percent::whole(10) };
         assert_eq!(t.low(p(21.0)), None);
         assert_eq!(t.low(p(20.0)), Some(Low::Warn));
         assert_eq!(t.low(p(11.0)), Some(Low::Warn));

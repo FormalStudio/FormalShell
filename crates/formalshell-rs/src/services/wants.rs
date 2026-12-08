@@ -46,8 +46,6 @@ sources! {
     Processes,
     PowerFlow,
     About,
-    /// The DualSense's lightbar and player LEDs, read off sysfs.
-    PadLights,
     /// The earbuds backends' watch: a cell, the headset card or the panel.
     Earbuds,
     /// The AirPods' heart rate and head motion streams, the panel's alone.
@@ -91,7 +89,6 @@ impl Source {
             Source::Processes => Box::pin(info::procs::run(ctx)),
             Source::PowerFlow => Box::pin(info::powerflow::run(ctx)),
             Source::About => Box::pin(info::about::run(ctx)),
-            Source::PadLights => Box::pin(devices::power::lights(ctx)),
             _ => return None,
         })
     }

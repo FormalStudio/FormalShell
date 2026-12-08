@@ -9,7 +9,6 @@ pub mod camera;
 pub mod capture;
 pub mod console;
 pub mod display;
-pub mod dualsense;
 pub mod exec;
 pub mod keyboard;
 pub mod lights;

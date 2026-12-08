@@ -34,8 +34,8 @@ printf '{"text": "CMD 42", "tooltip": "smoke fixture tooltip", "class": "warning
 EOF
   # Empty SUCCESS, distinct from every failure below it: exit 0 carrying a
   # well-formed payload whose text is "". That is a real answer ("nothing to
-  # report"), which is what `dualsense-bar` prints with no controller paired,
-  # and it must render no cell at all. Shipped broken until 2026-08-18; the
+  # report"), which a module prints when its device is absent, and it must
+  # render no cell at all. Shipped broken until 2026-08-18; the
   # four failure fixtures could not catch it because each renders MODULE
   # ERROR.
   write_script "$bar_cmd_empty_path" <<'EOF'

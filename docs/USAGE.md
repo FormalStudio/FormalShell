@@ -203,7 +203,7 @@ programs.formalshell.settings.bar = {
 The default arrangement is exactly what you see above minus `custom:cpu`.
 Everything else is opt-in and never shows up until you name it: `chevron`,
 `github`, `usage`, `tailscale`, `visualizer`, `microphone`,
-`keyboardLayout`, `systemUpdate`, `earbuds`, `dualsense`, `display`,
+`keyboardLayout`, `systemUpdate`, `earbuds`, `display`,
 `monitor`, `iphone`.
 
 `bar.position` puts the strip on the `top` (the default), `bottom`, `left`
@@ -269,7 +269,6 @@ with `bar.widgets.<cell>.showLabel`:
 | `keyboardLayout` | the layout code | on |
 | `systemUpdate` | the summary | on |
 | `earbuds` | the worse bud's percentage | on |
-| `dualsense` | the battery percentage | on |
 | `display` | a `Display` caption | off |
 | `monitor` | the CPU and memory figures | off |
 | `iphone` | the phone's name | on |
@@ -519,11 +518,6 @@ stay `?`.
 for the active device. The case is left out of that number (a full case next
 to a dead bud would read backwards) but joins the tooltip. Until a bud
 reports a level the cell is hidden, so a host with no earbuds pays nothing.
-
-**DualSense** shows a gamepad glyph and battery percent, polled every 30
-seconds, hidden with no controller present, warning-filled at 20% or less and
-urgent at 10% or less. The panel behind it is read-only: the shell never
-writes the lightbar or the player LEDs.
 
 **Display** is a single monitor glyph that opens the display panel. It is
 always visible once placed.
@@ -2180,7 +2174,6 @@ anchor to, it hangs at the end of the bar's line.
 | `display` | the compositor's own output list | `display` |
 | `earbuds` | the librepods daemon (AirPods), `nothingctl` (Nothing and CMF), `openscq30` (Soundcore), `earbuds` (Samsung Galaxy Buds) | `earbuds` |
 | `iphone` | `omarchy-iphone-bridge` and `omarchy-iphone-ams` | `iphone` |
-| `dualsense` | sysfs, read-only | `dualsense` |
 | `monitor` | `/proc`, `/sys/class/drm`, `nvidia-smi` | `monitor` |
 | `trayoverflow` | the tray's second bar | `tray` (the dots toggle) |
 | `quicksettings` | the services behind each control, see [Quick settings](#quick-settings) | `chevron` |
@@ -2389,11 +2382,6 @@ never stops it. That daemon also pauses media when a bud comes out and
 switches the PulseAudio sink; turn those off with
 `earbuds config set auto-pause off` and `earbuds config set smart-sink off`.
 
-**DualSense** is a read-only sysfs readout, tagged `Read only`: battery
-percent as the headline, a lightbar swatch with its hex, and five player LED
-dots, each row shown only while its sysfs node was readable. No controller
-reads `No controller`.
-
 ### The main display
 
 `display.outputPriority` names which screen the shell treats as the main one,
@@ -2446,7 +2434,6 @@ no stale position.
 | `systemupdate` | Re-check the inputs | none | Move the cursor | inputs / check |
 | `tailscale` | Toggle the connection, or copy the row's IP | none | Move the cursor | none |
 | `earbuds` | The row's own action: pick the device, set the noise mode, toggle a switch, set ear detection | none | Move the ring in a group, or a level by its step | none |
-| `dualsense` | none | none | Move the cursor | none |
 
 `audio` also takes `m` to mute the row under the cursor.
 
@@ -2540,8 +2527,7 @@ fs earbuds set eq bass            # Galaxy Buds: normal | bass | soft | dynamic 
 `set` acts on the active device and only on a control it lists right now. The
 value is checked against that control and then against the backend's own
 allow-list before anything is sent, so an unknown value or a missing control
-comes back as `error: <reason>`. There is no `dualsense` target, because that
-panel is read-only.
+comes back as `error: <reason>`.
 
 The `display` and `hdr` targets are under [Display outputs](#display-outputs)
 and [HDR](#hdr).

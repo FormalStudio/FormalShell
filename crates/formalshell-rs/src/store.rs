@@ -86,8 +86,6 @@ slices! {
     audio: devices::Audio => Audio(devices::Audio) { set };
     power: devices::Power => Power(devices::Power) { set };
     earbuds: earbuds::Earbuds => Earbuds(earbuds::Diff);
-    /// The DualSense's lightbar and player LEDs.
-    pad_lights: devices::power::Lights => PadLights(devices::power::Lights) { set };
     profiles: Option<fs_upower::ProfilesState> => Profiles(Option<fs_upower::ProfilesState>) { set };
     /// A saved Wi-Fi passphrase on its way to the launcher, which takes it.
     revealed: Option<network::Revealed> => Revealed(network::Revealed) { |slot, v| {

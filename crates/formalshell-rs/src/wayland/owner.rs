@@ -160,7 +160,6 @@ pub(super) const DEVICES: &[Topic] = &[
     Topic::Audio,
     Topic::Power,
     Topic::Earbuds,
-    Topic::PadLights,
     Topic::Profiles,
     Topic::Revealed,
     Topic::Logind,
