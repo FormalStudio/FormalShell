@@ -98,6 +98,8 @@ pub fn parse(text: &str) -> Vec<Output> {
             ten_bit: js::text(m.get("currentFormat")).contains("2101010"),
             sdr_brightness: positive(num("sdrBrightness"), 1.0),
             sdr_saturation: positive(num("sdrSaturation"), 1.0),
+            // Hyprland reports none of the three.
+            ..Default::default()
         });
     }
     outputs::sort_outputs(&rows)

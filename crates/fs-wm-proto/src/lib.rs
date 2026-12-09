@@ -477,6 +477,14 @@ pub struct Output {
     /// What the core made of it. Absent from an older engine.
     #[serde(default)]
     pub vrr_state: VrrState,
+    /// Whether the last frame put a fullscreen window's buffer on a plane.
+    /// Absent from an older engine.
+    #[serde(default)]
+    pub scanout: ScanoutState,
+    /// Whether the frames go out as tearing page flips. Absent from an older
+    /// engine.
+    #[serde(default)]
+    pub tearing: TearingState,
     pub modes: Vec<Mode>,
     pub color: Color,
 }
@@ -496,6 +504,67 @@ pub enum VrrState {
     Rejected,
     /// It takes a modeset on this mode, which the core does not make for it.
     NeedsModeset,
+    /// A reason this wire does not name yet.
+    #[serde(other)]
+    Other,
+}
+
+/// Whether a fullscreen window's buffer went onto a plane in an output's
+/// last frame and, when it did not, why the frame was composited.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ScanoutState {
+    Primary,
+    Overlay,
+    /// No window is fullscreen over the whole output.
+    #[default]
+    NoCandidate,
+    /// A toast, bar, overlay or layer popup is over the window.
+    LayerSurface,
+    /// The pointer is drawn into the frame.
+    Cursor,
+    /// Another window or a popup is over it.
+    FloatingWindow,
+    /// An effect, clip or composition of the core's own is drawn.
+    Effect,
+    /// The HDR10 encode, an ICC profile, or content needing conversion.
+    ColorTransform,
+    /// The buffer's size, scale or rotation differs from the output's.
+    Transform,
+    /// The plane test refused the buffer.
+    FormatRefused,
+    /// `directScanout` is off, or the output has no planes of its own.
+    Disabled,
+    Animation,
+    Capture,
+    Locked,
+    /// A reason this wire does not name yet.
+    #[serde(other)]
+    Other,
+}
+
+/// Whether an output's frames go out as tearing (async) page flips and,
+/// when they do not, why.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TearingState {
+    Active,
+    /// No async page flips on this driver, or no DRM output.
+    NotCapable,
+    /// No fullscreen window to tear for; `scanout` says why.
+    #[default]
+    NoCandidate,
+    /// Neither the window nor a rule asks for tearing.
+    NotAllowed,
+    /// The pointer is visible.
+    CursorVisible,
+    Locked,
+    /// An overview, dim or layer surface over the window.
+    Composition,
+    Animation,
+    /// The driver refused the last async flip; frames go out synced until
+    /// one goes through.
+    Recovering,
     /// A reason this wire does not name yet.
     #[serde(other)]
     Other,
@@ -913,13 +982,25 @@ mod tests {
         assert_eq!(output.vrr_state, VrrState::Off);
         let mut written = wire.clone();
         written["vrrState"] = json!("off");
+        written["scanout"] = json!("noCandidate");
+        written["tearing"] = json!("noCandidate");
         assert_eq!(to_value(&output).unwrap(), written);
         for (state, word) in [(VrrState::Active, "active"), (VrrState::NeedsModeset, "needsModeset")] {
             written["vrrState"] = json!(word);
             assert_eq!(from_value::<Output>(written.clone()).unwrap().vrr_state, state);
         }
+        written["scanout"] = json!("formatRefused");
+        written["tearing"] = json!("cursorVisible");
+        let read = from_value::<Output>(written.clone()).unwrap();
+        assert_eq!((read.scanout, read.tearing), (ScanoutState::FormatRefused, TearingState::CursorVisible));
         written["vrrState"] = json!("someNewReason");
-        assert_eq!(from_value::<Output>(written).unwrap().vrr_state, VrrState::Other);
+        written["scanout"] = json!("someNewReason");
+        written["tearing"] = json!("someNewReason");
+        let read = from_value::<Output>(written).unwrap();
+        assert_eq!(
+            (read.vrr_state, read.scanout, read.tearing),
+            (VrrState::Other, ScanoutState::Other, TearingState::Other)
+        );
         let set: OutputSet = from_str(r#"{"name":"DP-1","mirror":""}"#).unwrap();
         assert_eq!((set.mirror.as_deref(), set.enabled, set.color), (Some(""), None, None));
     }

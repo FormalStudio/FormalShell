@@ -8,7 +8,10 @@ use serde_json::{Value, json};
 use shojiwm_rs::{
     ipc::IpcServer,
     prelude::*,
-    ssd::{OutputTransformSnapshot, OutputVrrState, window_model::LayerKindSnapshot},
+    ssd::{
+        OutputScanoutState, OutputTearingState, OutputTransformSnapshot, OutputVrrState,
+        window_model::LayerKindSnapshot,
+    },
 };
 
 use crate::{
@@ -328,6 +331,41 @@ fn vrr_state(state: OutputVrrState) -> proto::VrrState {
     }
 }
 
+fn scanout_state(state: OutputScanoutState) -> proto::ScanoutState {
+    match state {
+        OutputScanoutState::Primary => proto::ScanoutState::Primary,
+        OutputScanoutState::Overlay => proto::ScanoutState::Overlay,
+        OutputScanoutState::NoCandidate => proto::ScanoutState::NoCandidate,
+        OutputScanoutState::LayerSurface => proto::ScanoutState::LayerSurface,
+        OutputScanoutState::Cursor => proto::ScanoutState::Cursor,
+        OutputScanoutState::FloatingWindow => proto::ScanoutState::FloatingWindow,
+        OutputScanoutState::Effect => proto::ScanoutState::Effect,
+        OutputScanoutState::ColorTransform => proto::ScanoutState::ColorTransform,
+        OutputScanoutState::Transform => proto::ScanoutState::Transform,
+        OutputScanoutState::FormatRefused => proto::ScanoutState::FormatRefused,
+        OutputScanoutState::Disabled => proto::ScanoutState::Disabled,
+        OutputScanoutState::Animation => proto::ScanoutState::Animation,
+        OutputScanoutState::Capture => proto::ScanoutState::Capture,
+        OutputScanoutState::Locked => proto::ScanoutState::Locked,
+        _ => proto::ScanoutState::Other,
+    }
+}
+
+fn tearing_state(state: OutputTearingState) -> proto::TearingState {
+    match state {
+        OutputTearingState::Active => proto::TearingState::Active,
+        OutputTearingState::NotCapable => proto::TearingState::NotCapable,
+        OutputTearingState::NoCandidate => proto::TearingState::NoCandidate,
+        OutputTearingState::NotAllowed => proto::TearingState::NotAllowed,
+        OutputTearingState::CursorVisible => proto::TearingState::CursorVisible,
+        OutputTearingState::Locked => proto::TearingState::Locked,
+        OutputTearingState::Composition => proto::TearingState::Composition,
+        OutputTearingState::Animation => proto::TearingState::Animation,
+        OutputTearingState::Recovering => proto::TearingState::Recovering,
+        _ => proto::TearingState::Other,
+    }
+}
+
 fn outputs() -> Vec<proto::Output> {
     COMPOSITOR
         .output
@@ -354,6 +392,16 @@ fn outputs() -> Vec<proto::Output> {
                     vrr_state(output.vrr)
                 } else {
                     proto::VrrState::Off
+                },
+                scanout: if output.enabled {
+                    scanout_state(output.scanout)
+                } else {
+                    proto::ScanoutState::Disabled
+                },
+                tearing: if output.enabled {
+                    tearing_state(output.tearing)
+                } else {
+                    proto::TearingState::NotCapable
                 },
                 // An output with no connector lists no modes; it has the one.
                 modes: output

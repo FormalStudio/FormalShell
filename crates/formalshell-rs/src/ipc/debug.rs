@@ -64,6 +64,10 @@ fn dump(app: &mut App, _: &[Value]) -> Reply {
         "fullscreenOutputs": c.fullscreen_outputs,
         "covers": c.covers,
         "floatingOutputs": c.floating_outputs,
+        "outputs": h.outputs.iter().map(|o| json!({
+            "name": o.name, "enabled": o.enabled, "refresh": o.refresh, "vrr": o.vrr,
+            "vrrState": o.vrr_state, "scanout": o.scanout, "tearing": o.tearing, "cm": o.cm,
+        })).collect::<Vec<_>>(),
         "configLoaded": app.store.config.settings(),
         "agents": {"stateByWindow": badges(&app.store.agents.by_window), "stateByHost": badges(&app.store.agents.by_host)},
         "iphone": phone,

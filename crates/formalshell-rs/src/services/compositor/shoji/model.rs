@@ -201,6 +201,9 @@ pub fn outputs(rows: &[proto::Output]) -> Vec<Output> {
             mirror_of: o.mirror_of.clone(),
             transform: o.transform.into(),
             vrr: o.vrr,
+            vrr_state: wire_word(o.vrr_state),
+            scanout: wire_word(o.scanout),
+            tearing: wire_word(o.tearing),
             cm: o.color.cm.clone(),
             ten_bit: o.color.bitdepth == 10,
             sdr_brightness: positive(o.color.sdr_brightness, 1.0),
@@ -208,6 +211,11 @@ pub fn outputs(rows: &[proto::Output]) -> Vec<Output> {
         })
         .collect();
     outputs::sort_outputs(&mapped)
+}
+
+/// An IPC state enum as the wire words it.
+fn wire_word(state: impl serde::Serialize) -> String {
+    serde_json::to_value(state).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()
 }
 
 pub fn color(c: &Color) -> proto::Color {
@@ -402,6 +410,7 @@ mod tests {
              "color": {"cm": "srgb", "bitdepth": 8, "sdrBrightness": 1, "sdrSaturation": 1}},
             {"name": "eDP-1", "make": "BOE", "model": "x", "enabled": true, "x": 0, "y": 0, "width": 2880, "height": 1800,
              "refresh": 120.0, "scale": 1.5, "transform": 0, "mirrorOf": "", "vrr": true,
+             "vrrState": "active", "scanout": "layerSurface", "tearing": "cursorVisible",
              "modes": [{"width": 2880, "height": 1800, "refresh": 120.0}],
              "color": {"cm": "hdr", "bitdepth": 10, "sdrBrightness": 1.2, "sdrSaturation": 0.9}}
         ]))
@@ -411,7 +420,13 @@ mod tests {
         let edp = out.iter().find(|o| o.name == "eDP-1").unwrap();
         assert!(edp.enabled && edp.ten_bit && edp.vrr);
         assert_eq!((edp.width, edp.height, edp.scale, edp.cm.as_str()), (2880, 1800, 1.5, "hdr"));
-        assert!(!out.iter().find(|o| o.name == "HDMI-A-1").unwrap().enabled);
+        assert_eq!(
+            (edp.vrr_state.as_str(), edp.scanout.as_str(), edp.tearing.as_str()),
+            ("active", "layerSurface", "cursorVisible")
+        );
+        let hdmi = out.iter().find(|o| o.name == "HDMI-A-1").unwrap();
+        assert!(!hdmi.enabled);
+        assert_eq!((hdmi.vrr_state.as_str(), hdmi.scanout.as_str()), ("off", "noCandidate"));
     }
 
     #[test]

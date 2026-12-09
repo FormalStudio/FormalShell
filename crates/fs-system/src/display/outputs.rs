@@ -36,6 +36,15 @@ pub struct Output {
     pub mirror_of: String,
     pub transform: i64,
     pub vrr: bool,
+    /// What the compositor made of `vrr`, as its IPC words it (`active`,
+    /// `notCapable`, ...); empty where the compositor does not say.
+    pub vrr_state: String,
+    /// Whether the last frame scanned a fullscreen window out (`primary`,
+    /// `overlay`) or why not; empty where the compositor does not say.
+    pub scanout: String,
+    /// Whether frames tear (`active`) or why not; empty where the compositor
+    /// does not say.
+    pub tearing: String,
     pub cm: String,
     pub ten_bit: bool,
     pub sdr_brightness: f64,
