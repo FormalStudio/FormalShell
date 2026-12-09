@@ -62,11 +62,11 @@ pub struct Model {
     pub parts: Vec<Part>,
 }
 
+#[cfg(test)]
 impl Model {
     pub fn part(&self, name: &str) -> Option<&Part> {
         self.parts.iter().find(|p| p.name == name)
     }
-
 }
 
 /// Which mesh a pad draws: the DualSense's for either DualSense, the Xbox
@@ -156,6 +156,9 @@ fn decode(data: &[u8]) -> Option<Model> {
             })
             .collect::<Option<Vec<_>>>()?;
         let mut part = Part { name, pivot, min, max, vertices, triangles };
+        let mut triangles = std::mem::take(&mut part.triangles);
+        triangles.sort_by_key(|t| near_order(&part, *t));
+        part.triangles = triangles;
         if let Some((mark, strokes)) = symbol(&part.name) {
             draw_symbol(&mut part, mark, strokes);
         }
@@ -164,6 +167,16 @@ fn decode(data: &[u8]) -> Option<Model> {
     let min = parts.iter().fold([f32::MAX; 3], |m, p| [0, 1, 2].map(|i| m[i].min(p.pivot[i] + p.min[i])));
     let max = parts.iter().fold([f32::MIN; 3], |m, p| [0, 1, 2].map(|i| m[i].max(p.pivot[i] + p.max[i])));
     (r.at == data.len()).then_some(Model { radius, min, max, parts })
+}
+
+/// A key that puts triangles near each other in the part next to each other
+/// in its list, so drawing them walks the frame's rows a patch at a time:
+/// the triangle's first corner on a 32-cell grid, its three axes' bits
+/// interleaved.
+fn near_order(part: &Part, t: [u16; 3]) -> u32 {
+    let p = part.vertices[t[0] as usize].p;
+    let cell = [0, 1, 2].map(|i| ((p[i] - part.min[i]) / (part.max[i] - part.min[i]).max(1e-6) * 31.0) as u32);
+    (0..5).fold(0, |key, bit| key | (0..3).fold(0, |k, axis| k | (cell[axis] >> bit & 1) << (bit * 3 + axis)))
 }
 
 /// A symbol as strokes in a square from -1 to 1, x right and y toward the
@@ -246,8 +259,7 @@ fn draw_symbol(part: &mut Part, mark: Mark, strokes: Strokes) {
                 return;
             }
             part.vertices.extend(corners.map(|c| Vertex { p: place(c[0], c[1]), n: up, role: Role::Mark(mark), ao: 1.0 }));
-            // Both windings: which way a stroke runs decides its facing.
-            part.triangles.extend([[base, base + 1, base + 2], [base, base + 2, base + 3], [base, base + 2, base + 1], [base, base + 3, base + 2]]);
+            part.triangles.extend([[base, base + 2, base + 1], [base, base + 3, base + 2]]);
         }
     }
 }
@@ -268,7 +280,8 @@ mod tests {
         }
         for model in [ds, xbox] {
             let triangles: usize = model.parts.iter().map(|p| p.triangles.len()).sum();
-            assert!((15_000..60_000).contains(&triangles), "{triangles} triangles");
+            assert!((6_000..14_000).contains(&triangles), "{triangles} triangles");
+            assert!(model.parts.len() <= 32, "the view keeps a bit a part");
             assert!(model.radius > 400.0);
             for part in &model.parts {
                 assert!(part.vertices.iter().all(|v| (math::length(v.n) - 1.0).abs() < 1e-3), "{}: a normal is not unit", part.name);

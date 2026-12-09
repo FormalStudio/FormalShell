@@ -99,8 +99,8 @@ fn status(app: &mut App, _: &[Value]) -> Reply {
             "triggerEffects": s.trigger_effects,
         });
     }
-    let (triangles, build_us) = crate::surfaces::panel::controller::last_draw();
-    out["view"] = json!({ "triangles": triangles, "buildUs": build_us });
+    let [triangles, build_us, whole_triangles, whole_us] = crate::surfaces::panel::controller::last_draw();
+    out["view"] = json!({ "triangles": triangles, "buildUs": build_us, "wholeTriangles": whole_triangles, "wholeUs": whole_us });
     Ok(out)
 }
 

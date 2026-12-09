@@ -2,22 +2,24 @@
 """Reads the controller panel's model off frames of one pad at rest under
 different cameras: whether the face and the back can be told apart.
 
-    pad-views.py <out-dir> <name>=<frame.png>...
+    pad-views.py <out-dir> [--prefix <p>] <name>=<frame.png>...
 
 Needs `front`, `top` and `back`; every other name starting `back` or
 `below` is read as a view of the back too. The model's box is where the
 front and the straight-on back frames differ, the only thing the camera
-moves. Each view's box is cropped to <out-dir>/model-<name>.png.
+moves. Each view's box is cropped to <out-dir>/<p>model-<name>.png.
 
-Prints one line a view, `<name> pad=<px> coloured=<px> luma=<0..255>`:
+Prints one line a view, `<name> pad=<px> coloured=<px> lit=<0..255>`:
 the pixels unlike the card (the box's own corner), those of them
 saturated (a face button's symbol or the lightbar, which no shell or
-control is), and the mean luminance of the pad.
+control is), and the luminance the brightest tenth of the pad starts at:
+its shell where the light falls on it. The mean will not do, a pad's face
+being half black plastic and its back all white shell.
 
 Fails unless the face views carry symbols and every back view carries
-under a twentieth of the front's, every back view is darker than four
-fifths of the front, and each back view differs from the front over more
-than a quarter of the box.
+under a twentieth of the front's, every back view's brightest tenth is
+darker than nine tenths of the front's, and each back view differs from
+the front over more than a quarter of the box.
 """
 import os
 import sys
@@ -32,20 +34,24 @@ SYMBOLS = 40
 
 def read(img):
     card = img.getpixel((2, 2))
-    pad = coloured = total = 0
+    coloured = 0
+    lumas = []
     for r, g, b in img.getdata():
         if max(abs(r - card[0]), abs(g - card[1]), abs(b - card[2])) <= UNLIKE:
             continue
-        pad += 1
-        total += 0.2126 * r + 0.7152 * g + 0.0722 * b
+        lumas.append(0.2126 * r + 0.7152 * g + 0.0722 * b)
         if max(r, g, b) - min(r, g, b) > SATURATED:
             coloured += 1
-    return pad, coloured, total / max(1, pad)
+    lumas.sort()
+    return len(lumas), coloured, lumas[len(lumas) * 9 // 10] if lumas else 0.0
 
 
 def main():
-    out = sys.argv[1]
-    frames = {name: pixels.load(path) for name, path in (a.split("=", 1) for a in sys.argv[2:])}
+    out, rest = sys.argv[1], sys.argv[2:]
+    prefix = ""
+    if rest[:1] == ["--prefix"]:
+        prefix, rest = rest[1], rest[2:]
+    frames = {name: pixels.load(path) for name, path in (a.split("=", 1) for a in rest)}
     for name in ("front", "top", "back"):
         if name not in frames:
             sys.exit(f"pad-views: no {name} frame")
@@ -57,9 +63,9 @@ def main():
     crops, reads = {}, {}
     for name, img in frames.items():
         crops[name] = img.crop(box)
-        crops[name].save(os.path.join(out, f"model-{name}.png"))
+        crops[name].save(os.path.join(out, f"{prefix}model-{name}.png"))
         reads[name] = read(crops[name])
-        print(f"{name} pad={reads[name][0]} coloured={reads[name][1]} luma={reads[name][2]:.0f}")
+        print(f"{name} pad={reads[name][0]} coloured={reads[name][1]} lit={reads[name][2]:.0f}")
     print(f"box {box[2] - box[0]}x{box[3] - box[1]} at {box[0]},{box[1]}")
 
     failures = []
@@ -70,11 +76,11 @@ def main():
     for name in frames:
         if not name.startswith(("back", "below")):
             continue
-        _, coloured, luma = reads[name]
+        _, coloured, lit = reads[name]
         if coloured * 20 >= front[1]:
             failures.append(f"{name} shows {coloured} coloured px against the front's {front[1]}")
-        if luma >= front[2] * 0.8:
-            failures.append(f"{name} is as bright as the front ({luma:.0f} against {front[2]:.0f})")
+        if lit >= front[2] * 0.9:
+            failures.append(f"{name} is lit as the front is ({lit:.0f} against {front[2]:.0f})")
         share = pixels.differing(crops["front"], crops[name], UNLIKE)
         if share <= 0.25:
             failures.append(f"{name} differs from the front over {share:.2f} of the box")

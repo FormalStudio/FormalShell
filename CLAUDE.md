@@ -625,26 +625,26 @@ committed outputs as JSON, which `dev/remote.sh`, `dev/vm.sh` and
 - `console.sh` `--console`: the quake console parking on a special workspace
   and coming back with the same window id.
 - `controller.sh` `--controller` (vm_only): the controller cell and panel
-  over a USB DualSense `dev/uhid-dualsense.py` plays on /dev/uhid, bound by
-  the guest kernel's own hid-playstation: no pad and no cell first, then the
-  pad listed with motion, touchpad, hidraw and a 75% battery off UPower and
-  the cell in `bar room`; the panel open with rumble and hidraw writes;
-  `controller orbit` turning the camera round the still pad (behind,
-  straight on its back, three-quarter on its back, top-down, from below),
-  each view photographed and read by `dev/pad-views.py`: the face views
-  carrying the buttons' coloured symbols, every back view under a twentieth
-  of them, darker than four fifths of the front and unlike it over a
-  quarter of the model's box, and an orbit with the panel closed refused;
-  at least 20 panel commits in 2s while the stub sweeps a stick, a stick, Cross,
-  R2 at 60%, a finger and a gyro turn read live off `controller status`;
-  `controller set` reaching the driver as the red lightbar, players 1 and 5
-  and both grip motors, and our own reports as the mute light, Weapon and
-  Resistance (the pad reporting both running); closing it putting the motors
-  and triggers back and committing nothing in 3s. Rest, live, Manual
-  and every view's frame and model crop pulled, with the model's triangle
-  count, its render time and the sweep's median render_us and
-  frame_cpu_us printed; ride
-  `--light` for the light ones.
+  over the pads `dev/uhid-pad.py` plays on /dev/uhid, each bound by the
+  guest kernel's own driver. A USB DualSense under hid-playstation: no pad
+  and no cell first, then the pad listed with motion, touchpad, hidraw and a
+  75% battery off UPower and the cell in `bar room`; the panel open with
+  rumble and hidraw writes, its rest frame read by the shared
+  panel-language check and the model orbited to six cameras, each read by
+  `dev/pad-views.py` (symbols on the face views, none on the back ones, the
+  back's shell in the shade); at least 20 panel commits in 2s while the
+  stub sweeps a stick, a stick, Cross, R2 at 60%, a finger and a gyro turn
+  read live off `controller status`; `controller set` reaching the driver
+  as the red lightbar, players 1 and 5 and both grip motors, and our own
+  reports as the mute light, Weapon and Resistance (the pad reporting both
+  running); closing it putting the motors and triggers back and committing
+  nothing in 3s. Then an Xbox Wireless Controller on Bluetooth under
+  hid-microsoft or hid-generic: listed as `xbox` with hidraw, its model
+  read from the front, the back and above, a stick, A, Up and RT at 60%
+  read live, and a grip rumble reaching the stub as report 3. Rest, live
+  and Manual frames and both pads' views pulled, with the triangles and
+  time of the last frame and of the last whole one, and the sweep's and
+  the turn's median render_us and frame_cpu_us printed.
 - `deform.sh` `--deform`: a burst through one open ending on the card's
   resting box exactly three clocks later, the springs unwound. The table's
   curves never overshoot, so no frame past rest is asked for.

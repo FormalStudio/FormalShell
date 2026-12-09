@@ -1,24 +1,31 @@
 #!/usr/bin/env python3
-"""A USB DualSense on /dev/uhid, the VM rig's stand-in for a real pad.
+"""A game controller on /dev/uhid, the VM rig's stand-in for a real pad.
 
 The rig guests have no controller to plug in, so this creates one through
-uhid with Sony's USB ids and answers the feature reports the kernel's own
-hid-playstation driver reads at probe. The driver binds it as it would a real
-pad and builds the gamepad, motion and touchpad event nodes, the lightbar and
-player LEDs, hidraw and the battery supply; this script only plays the pad's
-side of the wire. It streams input report 0x01 at --rate Hz as a real pad
-does, takes scripted input one command per line from the --control FIFO, and
-logs every output report the host sends as a decoded JSON line to --log.
-Once the nodes exist it opens them to the session user the way a desktop's
-udev and logind would, then writes their paths to --status.
+uhid and plays the pad's side of the wire, the kernel's own driver binding
+it as it would the real thing:
 
-  sudo -n python3 dev/uhid-dualsense.py --control <fifo> --log <jsonl> \\
-      --status <json> [--rate 250]
+  dualsense  a USB DualSense with Sony's ids, answering the feature reports
+             hid-playstation reads at probe, which builds the gamepad,
+             motion and touchpad event nodes, the lightbar and player LEDs,
+             hidraw and the battery supply.
+  xbox       an Xbox Wireless Controller on Bluetooth with Microsoft's ids
+             and that pad's report layout, which hid-microsoft (or
+             hid-generic) turns into one gamepad event node and hidraw.
+
+It streams input report 0x01 at --rate Hz as a real pad does, takes scripted
+input one command per line from the --control FIFO, and logs every output
+report the host sends as a decoded JSON line to --log. Once the nodes exist
+it opens them to the session user the way a desktop's udev and logind
+would, then writes their paths to --status.
+
+  sudo -n python3 dev/uhid-pad.py --pad <dualsense|xbox> --control <fifo> \\
+      --log <jsonl> --status <json> [--rate 250]
 
 Commands: stick <l|r> <x> <y> (-1..1, y down), trigger <l|r> <0..1>,
-press|release <button>, touch <0|1> <x> <y> (0..1), lift <0|1>,
-gyro <x> <y> <z> (deg/s), accel <x> <y> <z> (g), battery <0..100> <0|1>,
-sweep <seconds>, rest, quit.
+press|release <button>, sweep <seconds>, rest, quit; and on the DualSense
+touch <0|1> <x> <y> (0..1), lift <0|1>, gyro <x> <y> <z> (deg/s),
+accel <x> <y> <z> (g), battery <0..100> <0|1>.
 """
 import argparse
 import glob
@@ -51,10 +58,7 @@ EVENT_SIZE = 4 + 128 + 64 + 64 + 2 + 2 + 4 * 4 + 4096
 DATA_MAX = 4096
 
 BUS_USB = 0x03
-VENDOR = 0x054C
-PRODUCT = 0x0CE6
-NAME = b"Sony Interactive Entertainment DualSense Wireless Controller"
-PHYS = "usb-uhid-dualsense/input3"
+BUS_BLUETOOTH = 0x05
 MAC = "a0:5a:5e:d5:00:01"
 
 # Vendor page; the driver connects hidraw only and parses reports itself, but
@@ -131,6 +135,42 @@ HAT = {
 }
 TRIGGER_EFFECT = {0x21: 1, 0x25: 2, 0x26: 3}
 
+# The Xbox Wireless Controller's Bluetooth layout: both sticks as 16 bits an
+# axis, the triggers as 10 on brake and accelerator, the hat, then fifteen
+# buttons of which the pad uses eleven.
+XBOX_DESCRIPTOR = bytes([
+    0x05, 0x01, 0x09, 0x05,  # Usage Page (Generic Desktop), Usage (Gamepad)
+    0xA1, 0x01,              # Collection (Application)
+    0x85, 0x01,              #   Report ID (1)
+    0x09, 0x01, 0xA1, 0x00,  #   Pointer, Collection (Physical)
+    0x09, 0x30, 0x09, 0x31,  #     X, Y
+    0x15, 0x00, 0x27, 0xFF, 0xFF, 0x00, 0x00, 0x95, 0x02, 0x75, 0x10, 0x81, 0x02,
+    0xC0,
+    0x09, 0x01, 0xA1, 0x00,
+    0x09, 0x32, 0x09, 0x35,  #     Z, Rz
+    0x15, 0x00, 0x27, 0xFF, 0xFF, 0x00, 0x00, 0x95, 0x02, 0x75, 0x10, 0x81, 0x02,
+    0xC0,
+    0x05, 0x02, 0x09, 0xC5,  #   Simulation Controls, Brake
+    0x15, 0x00, 0x26, 0xFF, 0x03, 0x95, 0x01, 0x75, 0x0A, 0x81, 0x02,
+    0x15, 0x00, 0x25, 0x00, 0x75, 0x06, 0x95, 0x01, 0x81, 0x03,
+    0x05, 0x02, 0x09, 0xC4,  #   Accelerator
+    0x15, 0x00, 0x26, 0xFF, 0x03, 0x95, 0x01, 0x75, 0x0A, 0x81, 0x02,
+    0x15, 0x00, 0x25, 0x00, 0x75, 0x06, 0x95, 0x01, 0x81, 0x03,
+    0x05, 0x01, 0x09, 0x39,  #   Hat switch, 1..8 with 0 released
+    0x15, 0x01, 0x25, 0x08, 0x35, 0x00, 0x46, 0x3B, 0x01, 0x66, 0x14, 0x00,
+    0x75, 0x04, 0x95, 0x01, 0x81, 0x42,
+    0x75, 0x04, 0x95, 0x01, 0x15, 0x00, 0x25, 0x00, 0x35, 0x00, 0x45, 0x00, 0x65, 0x00, 0x81, 0x03,
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x0F,  # Buttons 1..15
+    0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x0F, 0x81, 0x02,
+    0x15, 0x00, 0x25, 0x00, 0x75, 0x01, 0x95, 0x01, 0x81, 0x03,
+    0x06, 0x00, 0xFF, 0x09, 0x01,        # The rumble report, 8 bytes
+    0x85, 0x03, 0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08, 0x95, 0x08, 0x91, 0x02,
+    0xC0,
+])
+
+# Button page usage less one, as bits of the report's last two bytes.
+XBOX_BUTTONS = {"a": 0, "b": 1, "x": 3, "y": 4, "lb": 6, "rb": 7, "view": 10, "menu": 11, "xbox": 12, "ls": 13, "rs": 14}
+
 
 def clamp(v, lo, hi):
     return max(lo, min(hi, v))
@@ -145,22 +185,18 @@ def s16(v):
 
 
 class Pad:
+    """What every pad has: two sticks, two triggers, buttons and a hat."""
+
+    buttons_known = {}
+
     def __init__(self):
         self.lock = threading.Lock()
-        self.battery = (100, False)
-        self.left_effect = 0
-        self.right_effect = 0
-        self.seq = 0
-        self.touch_id = 0
         self.rest()
 
     def rest(self):
         self.sticks = {"l": [0.0, 0.0], "r": [0.0, 0.0]}
         self.triggers = {"l": 0.0, "r": 0.0}
         self.buttons = set()
-        self.touches = [None, None]
-        self.gyro = (0.0, 0.0, 0.0)
-        self.accel = (0.0, 1.0, 0.0)
         self.sweep = None
 
     def command(self, line):
@@ -180,13 +216,77 @@ class Pad:
             self.triggers[args[0]] = clamp(float(args[1]), 0.0, 1.0)
         elif op in ("press", "release") and len(args) == 1:
             name, down = args[0], op == "press"
-            if name in ("l2", "r2"):
-                self.triggers[name[0]] = 1.0 if down else 0.0
-            elif name in BUTTONS or name in DPAD:
+            if name in self.trigger_buttons:
+                self.triggers[self.trigger_buttons[name]] = 1.0 if down else 0.0
+            elif name in self.buttons_known or name in DPAD:
                 (self.buttons.add if down else self.buttons.discard)(name)
             else:
                 raise ValueError(f"unknown button {name}")
-        elif op == "touch" and len(args) == 3 and args[0] in ("0", "1"):
+        elif op == "sweep" and len(args) == 1:
+            now = time.monotonic()
+            self.sweep = (now, now + float(args[0]))
+        elif not self.own_command(op, args):
+            raise ValueError(f"bad command {line!r}")
+        return True
+
+    def own_command(self, op, args):
+        return False
+
+    def swept(self):
+        if self.sweep is None:
+            return
+        now = time.monotonic()
+        start, end = self.sweep
+        if now >= end:
+            self.sweep = None
+            self.sticks["l"] = [0.0, 0.0]
+        else:
+            a = 2.0 * math.pi * (now - start)
+            self.sticks["l"] = [math.cos(a), math.sin(a)]
+
+    def hat(self):
+        return HAT.get(tuple(d in self.buttons for d in DPAD))
+
+    def output(self, data):
+        pass
+
+    def find_hid(self):
+        for dev in glob.glob(f"/sys/bus/hid/devices/{self.bus:04X}:{self.vendor:04X}:{self.product:04X}.*"):
+            try:
+                with open(os.path.join(dev, "uevent")) as f:
+                    if f"HID_PHYS={self.phys}\n" in f.read():
+                        return os.path.realpath(dev)
+            except OSError:
+                continue
+        return None
+
+
+class DualSense(Pad):
+    name = b"Sony Interactive Entertainment DualSense Wireless Controller"
+    phys = "usb-uhid-dualsense/input3"
+    bus, vendor, product = BUS_USB, 0x054C, 0x0CE6
+    descriptor = DESCRIPTOR
+    features = FEATURES
+    drivers = ("playstation",)
+    buttons_known = BUTTONS
+    trigger_buttons = {"l2": "l", "r2": "r"}
+
+    def __init__(self):
+        self.battery = (100, False)
+        self.left_effect = 0
+        self.right_effect = 0
+        self.seq = 0
+        self.touch_id = 0
+        super().__init__()
+
+    def rest(self):
+        super().rest()
+        self.touches = [None, None]
+        self.gyro = (0.0, 0.0, 0.0)
+        self.accel = (0.0, 1.0, 0.0)
+
+    def own_command(self, op, args):
+        if op == "touch" and len(args) == 3 and args[0] in ("0", "1"):
             slot = int(args[0])
             if self.touches[slot] is None:
                 self.touches[slot] = [self.touch_id, 0.0, 0.0]
@@ -200,11 +300,8 @@ class Pad:
             self.accel = tuple(float(a) for a in args)
         elif op == "battery" and len(args) == 2:
             self.battery = (clamp(int(args[0]), 0, 100), args[1] == "1")
-        elif op == "sweep" and len(args) == 1:
-            now = time.monotonic()
-            self.sweep = (now, now + float(args[0]))
         else:
-            raise ValueError(f"bad command {line!r}")
+            return False
         return True
 
     def output(self, data):
@@ -217,16 +314,7 @@ class Pad:
             self.left_effect = TRIGGER_EFFECT.get(common[21], 0)
 
     def report(self):
-        now = time.monotonic()
-        if self.sweep is not None:
-            start, end = self.sweep
-            if now >= end:
-                self.sweep = None
-                self.sticks["l"] = [0.0, 0.0]
-            else:
-                a = 2.0 * math.pi * (now - start)
-                self.sticks["l"] = [math.cos(a), math.sin(a)]
-
+        self.swept()
         r = bytearray(64)
         r[0] = 0x01
         p = memoryview(r)[1:]
@@ -238,7 +326,8 @@ class Pad:
         self.seq = (self.seq + 1) & 0xFF
 
         buttons = [0, 0, 0, 0]
-        buttons[0] = HAT.get(tuple(d in self.buttons for d in DPAD), 8)
+        hat = self.hat()
+        buttons[0] = 8 if hat is None else hat
         for name in self.buttons:
             if name in BUTTONS:
                 i, mask = BUTTONS[name]
@@ -275,19 +364,85 @@ class Pad:
         p[52] = (int(charging) << 4) | clamp(int((pct - 5) / 10 + 0.5), 0, 10)
         return bytes(r)
 
-
-def decode_output(data, rtype):
-    entry = {"t": time.monotonic(), "rtype": rtype, "size": len(data),
-             "report_id": data[0] if data else None, "raw": data.hex()}
-    if len(data) >= 48 and data[0] == 0x02:
+    def decode(self, data):
+        if len(data) < 48 or data[0] != 0x02:
+            return {}
         c = data[1:48]
-        entry.update(
+        return dict(
             valid_flag0=c[0], valid_flag1=c[1], valid_flag2=c[38],
             motor_right=c[2], motor_left=c[3], mute_button_led=c[8],
             right_trigger=list(c[10:21]), left_trigger=list(c[21:32]),
             lightbar=[c[44], c[45], c[46]], player_leds=c[43],
             led_brightness=c[42], lightbar_setup=c[41],
         )
+
+    def nodes(self, hid):
+        hidraw = glob.glob(os.path.join(hid, "hidraw", "hidraw*"))
+        events = sorted(glob.glob(os.path.join(hid, "input", "input*", "event*")),
+                        key=lambda e: int(e.rsplit("event", 1)[1]))
+        leds = sorted(glob.glob(os.path.join(hid, "leds", "*")))
+        supply = glob.glob(os.path.join(hid, "power_supply", "ps-controller-battery-*"))
+        players = [l for l in leds if ":white:player-" in l]
+        rgb = [l for l in leds if l.endswith(":rgb:indicator")]
+        if not (hidraw and len(events) >= 3 and supply and len(players) == 5 and rgb):
+            return None
+        return {
+            "hidraw": "/dev/" + os.path.basename(hidraw[0]),
+            "events": ["/dev/input/" + os.path.basename(e) for e in events],
+            "leds": ["/sys/class/leds/" + os.path.basename(l) for l in leds],
+            "supply": os.path.basename(supply[0]),
+        }
+
+
+class Xbox(Pad):
+    name = b"Xbox Wireless Controller"
+    phys = "bt-uhid-xbox"
+    bus, vendor, product = BUS_BLUETOOTH, 0x045E, 0x0B13
+    descriptor = XBOX_DESCRIPTOR
+    features = {}
+    drivers = ("microsoft", "hid-generic")
+    buttons_known = XBOX_BUTTONS
+    trigger_buttons = {"lt": "l", "rt": "r"}
+
+    def report(self):
+        self.swept()
+        axis = lambda v: clamp(int(round((clamp(v, -1.0, 1.0) + 1.0) * 32767.5)), 0, 65535)
+        pull = lambda v: clamp(int(round(v * 1023)), 0, 1023)
+        hat = self.hat()
+        bits = sum(1 << XBOX_BUTTONS[name] for name in self.buttons if name in XBOX_BUTTONS)
+        return struct.pack(
+            "<B4H2HBH", 0x01,
+            axis(self.sticks["l"][0]), axis(self.sticks["l"][1]), axis(self.sticks["r"][0]), axis(self.sticks["r"][1]),
+            pull(self.triggers["l"]), pull(self.triggers["r"]),
+            0 if hat is None else hat + 1, bits,
+        )
+
+    def decode(self, data):
+        # Enable bits, then the two trigger motors and the two grip motors, 0..100.
+        if len(data) < 6 or data[0] != 0x03:
+            return {}
+        return dict(enable=data[1], trigger_left=data[2], trigger_right=data[3], motor_left=data[4], motor_right=data[5])
+
+    def nodes(self, hid):
+        hidraw = glob.glob(os.path.join(hid, "hidraw", "hidraw*"))
+        events = sorted(glob.glob(os.path.join(hid, "input", "input*", "event*")))
+        if not (hidraw and events):
+            return None
+        return {
+            "hidraw": "/dev/" + os.path.basename(hidraw[0]),
+            "events": ["/dev/input/" + os.path.basename(e) for e in events],
+            "leds": [],
+            "driver": os.path.basename(os.path.realpath(os.path.join(hid, "driver"))),
+        }
+
+
+PADS = {"dualsense": DualSense, "xbox": Xbox}
+
+
+def decode_output(pad, data, rtype):
+    entry = {"t": time.monotonic(), "rtype": rtype, "size": len(data),
+             "report_id": data[0] if data else None, "raw": data.hex()}
+    entry.update(pad.decode(data))
     return entry
 
 
@@ -295,58 +450,33 @@ def write_event(fd, payload):
     os.write(fd, payload.ljust(EVENT_SIZE, b"\0"))
 
 
-def create(fd):
+def create(fd, pad):
     head = struct.pack(
-        "<I128s64s64sHHIIII", UHID_CREATE2, NAME, PHYS.encode(), MAC.encode(),
-        len(DESCRIPTOR), BUS_USB, VENDOR, PRODUCT, 0x0100, 0,
+        "<I128s64s64sHHIIII", UHID_CREATE2, pad.name, pad.phys.encode(), MAC.encode(),
+        len(pad.descriptor), pad.bus, pad.vendor, pad.product, 0x0100, 0,
     )
-    write_event(fd, head + DESCRIPTOR)
+    write_event(fd, head + pad.descriptor)
 
 
-def find_hid():
-    for dev in glob.glob("/sys/bus/hid/devices/0003:054C:0CE6.*"):
-        try:
-            with open(os.path.join(dev, "uevent")) as f:
-                if f"HID_PHYS={PHYS}\n" in f.read():
-                    return os.path.realpath(dev)
-        except OSError:
-            continue
-    return None
-
-
-def nodes(hid):
-    if os.path.basename(os.path.realpath(os.path.join(hid, "driver"))) != "playstation":
+def nodes(pad, hid):
+    if os.path.basename(os.path.realpath(os.path.join(hid, "driver"))) not in pad.drivers:
         return None
-    hidraw = glob.glob(os.path.join(hid, "hidraw", "hidraw*"))
-    events = sorted(glob.glob(os.path.join(hid, "input", "input*", "event*")),
-                    key=lambda e: int(e.rsplit("event", 1)[1]))
-    leds = sorted(glob.glob(os.path.join(hid, "leds", "*")))
-    supply = glob.glob(os.path.join(hid, "power_supply", "ps-controller-battery-*"))
-    players = [l for l in leds if ":white:player-" in l]
-    rgb = [l for l in leds if l.endswith(":rgb:indicator")]
-    if not (hidraw and len(events) >= 3 and supply and len(players) == 5 and rgb):
-        return None
-    dev = {
-        "hidraw": "/dev/" + os.path.basename(hidraw[0]),
-        "events": ["/dev/input/" + os.path.basename(e) for e in events],
-        "leds": ["/sys/class/leds/" + os.path.basename(l) for l in leds],
-        "supply": os.path.basename(supply[0]),
-    }
-    if not all(os.path.exists(n) for n in [dev["hidraw"], *dev["events"]]):
+    dev = pad.nodes(hid)
+    if dev is None or not all(os.path.exists(n) for n in [dev["hidraw"], *dev["events"]]):
         return None
     return dev
 
 
-def publish(status_path, stop):
+def publish(pad, status_path, stop):
     deadline = time.monotonic() + 15
     dev = None
     while dev is None and time.monotonic() < deadline and not stop.is_set():
-        hid = find_hid()
-        dev = nodes(hid) if hid else None
+        hid = pad.find_hid()
+        dev = nodes(pad, hid) if hid else None
         if dev is None:
             time.sleep(0.05)
     if dev is None:
-        status = {"ok": False, "error": "hid-playstation did not bind within 15s"}
+        status = {"ok": False, "error": f"{' or '.join(pad.drivers)} did not bind within 15s"}
     else:
         # udev applies its own modes on add; settle first so ours stick.
         try:
@@ -406,6 +536,7 @@ class Control:
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--pad", choices=sorted(PADS), default="dualsense")
     ap.add_argument("--control", required=True)
     ap.add_argument("--log", required=True)
     ap.add_argument("--status", required=True)
@@ -420,13 +551,13 @@ def main():
     signal.signal(signal.SIGTERM, on_term)
     signal.signal(signal.SIGINT, on_term)
 
-    pad = Pad()
+    pad = PADS[args.pad]()
     control = Control(args.control)
     log = open(args.log, "a", buffering=1)
     os.chmod(args.log, 0o644)
     uhid = os.open("/dev/uhid", os.O_RDWR | os.O_CLOEXEC)
-    create(uhid)
-    threading.Thread(target=publish, args=(args.status, stop), daemon=True).start()
+    create(uhid, pad)
+    threading.Thread(target=publish, args=(pad, args.status, stop), daemon=True).start()
 
     period = 1.0 / args.rate
     next_tick = time.monotonic()
@@ -439,7 +570,7 @@ def main():
                 kind = struct.unpack_from("<I", ev)[0]
                 if kind == UHID_GET_REPORT:
                     rid, rnum, rtype = struct.unpack_from("<IBB", ev, 4)
-                    data = FEATURES.get(rnum)
+                    data = pad.features.get(rnum)
                     # EIO for a report the pad does not have.
                     err, data = (0, data) if data else (5, b"")
                     write_event(uhid, struct.pack("<IIHH", UHID_GET_REPORT_REPLY,
@@ -447,13 +578,13 @@ def main():
                 elif kind == UHID_SET_REPORT:
                     rid, rnum, rtype, size = struct.unpack_from("<IBBH", ev, 4)
                     data = ev[12:12 + size]
-                    log.write(json.dumps({**decode_output(data, rtype), "set_report": rnum}) + "\n")
+                    log.write(json.dumps({**decode_output(pad, data, rtype), "set_report": rnum}) + "\n")
                     pad.output(data)
                     write_event(uhid, struct.pack("<IIH", UHID_SET_REPORT_REPLY, rid, 0))
                 elif kind == UHID_OUTPUT:
                     size, rtype = struct.unpack_from("<HB", ev, 4 + DATA_MAX)
                     data = ev[4:4 + size]
-                    log.write(json.dumps(decode_output(data, rtype)) + "\n")
+                    log.write(json.dumps(decode_output(pad, data, rtype)) + "\n")
                     pad.output(data)
             if control.fd in ready:
                 for line in control.lines():
@@ -461,7 +592,7 @@ def main():
                         if not pad.command(line):
                             return 0
                     except ValueError as e:
-                        print(f"uhid-dualsense: {e}", file=sys.stderr)
+                        print(f"uhid-pad: {e}", file=sys.stderr)
             now = time.monotonic()
             if now >= next_tick:
                 report = pad.report()

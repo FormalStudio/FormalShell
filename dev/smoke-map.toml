@@ -455,8 +455,8 @@ paths = ["crates/formalshell-rs/src/surfaces/panel/earbuds.rs", "crates/formalsh
 runs = ["--earbuds", "--headset-card"]
 
 [[rule]]
-paths = ["crates/formalshell-rs/src/surfaces/panel/controller.rs", "crates/formalshell-rs/src/surfaces/panel/controller/**", "crates/formalshell-rs/assets/controller/**", "crates/formalshell-rs/src/services/devices/controller.rs", "crates/formalshell-rs/src/ipc/controller.rs", "crates/fs-pad/**", "crates/formalshell-rs/src/surfaces/bar/cells/controller.rs", "tools/bake-pad-models.py", "dev/pad-views.py", "dev/uhid-dualsense.py"]
-runs = ["--controller", "--panel controller"]
+paths = ["crates/formalshell-rs/src/surfaces/panel/controller.rs", "crates/formalshell-rs/src/surfaces/panel/controller/**", "crates/formalshell-rs/assets/controller/**", "crates/formalshell-rs/src/services/devices/controller.rs", "crates/formalshell-rs/src/ipc/controller.rs", "crates/fs-pad/**", "crates/formalshell-rs/src/surfaces/bar/cells/controller.rs", "tools/bake-pad-models.py", "dev/pad-views.py", "dev/uhid-pad.py"]
+runs = ["--controller", "--panel controller", "--gallery"]
 
 [[rule]]
 paths = ["crates/formalshell-rs/src/surfaces/panel/media.rs", "crates/formalshell-rs/src/services/media.rs", "crates/formalshell-rs/src/ipc/media.rs", "crates/fs-media/src/media.rs", "crates/fs-media/src/lib.rs", "crates/fs-mpris/**", "crates/formalshell-rs/src/services/cover.rs", "crates/formalshell-rs/src/services/kopuz.rs"]

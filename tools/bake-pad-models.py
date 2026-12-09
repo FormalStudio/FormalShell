@@ -2,15 +2,17 @@
 """Bakes padscope's DualSense and Xbox glTF models into .pad meshes.
 
 The shell draws the controller panel with a depth-buffered rasterizer of its
-own on the CPU, lit per vertex, so it needs a few tens of thousands of
-triangles with normals rather than the 100k-triangle source. Per part this
-welds the source's vertices on a grid (one output vertex per cell and normal
-direction, so a hard edge stays hard and a smooth face stays smooth), drops
-the triangles that collapse, and stores every vertex with its normal, its
-material role and an ambient occlusion term measured on the whole source
-model.
+own on the CPU, lit per vertex, on every frame the pad moves, so it needs
+about ten thousand triangles with normals rather than the 100k-triangle
+source. Per part this splits the mesh into its pieces (the skins that share
+no point: a DualSense's two white wings, its black middle, its back), gives
+each its material role, drops the triangles no direction can see, thins each
+piece by quadric edge collapse (large triangles where it is near flat, small
+where it curves), rebuilds the normals from the faces, and stores every
+vertex with its normal, its role and an ambient occlusion term measured
+against the whole source model.
 
-usage: python3 -I tools/bake-pad-models.py [padscope_assets_dir] [out_dir]
+usage: uv run --with numpy --with fast-simplification tools/bake-pad-models.py [padscope_assets_dir] [out_dir]
        python3 -I tools/bake-pad-models.py --check <file.pad>
 """
 
@@ -21,13 +23,18 @@ from pathlib import Path
 
 import numpy as np
 
+try:
+    import fast_simplification
+except ImportError:
+    fast_simplification = None
+
 MAGIC = b"FSPAD\x00\x00\x02"
 
 CHANGES = (
     "Changes for FormalShell (`tools/bake-pad-models.py`, the `.pad` file beside this one): "
-    "textures and materials dropped for a role per vertex; vertices welded on a grid and the "
-    "triangles that collapse removed; normals rebuilt from the faces; an ambient occlusion "
-    "term baked per vertex; triangles no direction can see removed."
+    "textures and materials dropped for a role per vertex; triangles no direction can see "
+    "removed; each piece of the mesh thinned by quadric edge collapse; normals rebuilt from "
+    "the faces; an ambient occlusion term baked per vertex."
 )
 
 # What a vertex is made of, which the view gives a colour.
@@ -35,22 +42,30 @@ SHELL, TRIM, CONTROL, GLOW = 0, 1, 2, 3
 
 MODELS = {
     "dualsense": {
-        # Weld grid in model units (788 across the pad), per part.
-        "cell": {"body": 5.0, "dpad": 7.0, "touchpad": 9.0},
-        "default_cell": 5.0,
+        # The share of its triangles a part keeps.
+        "keep": {"body": 0.085, "dpad": 0.045, "touchpad": 0.14, "stick_l": 0.14, "stick_r": 0.14},
+        "default_keep": 0.1,
         # glTF material index to role on the body; every other part is a control.
-        "body_roles": {0: SHELL, 1: TRIM, 2: SHELL},
+        # Material 0 is the whole face, 2 the back.
+        "body_roles": {0: TRIM, 1: TRIM, 2: SHELL},
+        # The body's piece nearest each point takes the role beside it: the
+        # two wings of the face are the white plastic, its middle the black.
+        # They carry the pad's outline and the long curve of its grips, so
+        # they keep the larger share beside the role.
+        "pieces": [((-300.0, 40.0, 0.0), SHELL, 0.3), ((300.0, 40.0, 0.0), SHELL, 0.3)],
         "part_roles": {"touchpad": SHELL},
         # Sightline's own replacement part is wound inside out.
         "inside_out": ["btn_ps"],
-        # The lightbar runs down both sides of the touchpad: its face past
-        # this share of its half width.
-        "glow": {"touchpad": 0.91},
+        # The lightbar runs down both sides of the touchpad: past this
+        # share of its half width.
+        "glow": {"touchpad": 0.93},
     },
     "xbox": {
-        "cell": {"body": 4.5, "dpad": 6.0},
-        "default_cell": 5.0,
+        "keep": {"body": 0.22, "dpad": 0.12, "stick_l": 0.16, "stick_r": 0.16},
+        "default_keep": 0.12,
         "body_roles": {0: SHELL},
+        # The bridge between the bumpers.
+        "pieces": [((0.0, -80.0, -255.0), TRIM, None)],
         "part_roles": {},
         "inside_out": ["btn_guide"],
         "glow": {},
@@ -61,6 +76,9 @@ MODELS = {
 # crease angle keep their own normals.
 WELD = 0.05
 CREASE_COS = np.cos(np.radians(38.0))
+
+# A piece this small is kept whole, and none is thinned below it.
+SMALLEST = 48
 
 AO_DIRECTIONS = 160
 AO_CELL = 4.0
@@ -174,18 +192,15 @@ def surface_samples(positions, triangles, spacing, rng):
     return np.concatenate([inside, positions])
 
 
-def ambient_occlusion(parts):
-    """Per source vertex, the cosine-weighted share of the sky it sees past the whole model.
+def sky(parts):
+    """A function giving, per point and normal, the cosine-weighted share of the sky seen past the whole model.
 
     A depth map per direction, splatted from points sampled over every
-    triangle, stands in for the rays.
+    source triangle, stands in for the rays.
     """
     rng = np.random.default_rng(7)
     cloud = np.concatenate([surface_samples(p["positions"] + p["pivot"], p["triangles"], AO_CELL, rng) for p in parts])
-    points = np.concatenate([p["positions"] + p["pivot"] for p in parts])
-    normals = np.concatenate([p["normals"] for p in parts])
-    seen = np.zeros(len(points))
-    weight = np.zeros(len(points))
+    maps = []
     for d in sphere_directions(AO_DIRECTIONS):
         helper = np.array([1.0, 0.0, 0.0]) if abs(d[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
         u = np.cross(d, helper)
@@ -197,102 +212,160 @@ def ambient_occlusion(parts):
         height = int((cb.max() - lo_b) / AO_CELL) + 3
         depth = np.full(width * height, -np.inf)
         np.maximum.at(depth, ((cb - lo_b) / AO_CELL).astype(np.int64) * width + ((ca - lo_a) / AO_CELL).astype(np.int64), cd)
-        cos = normals @ d
-        facing = cos > 0.05
-        pa, pb, pd = points[facing] @ u, points[facing] @ v, points[facing] @ d
-        c = cos[facing]
-        # A face leaning away from the direction spans more depth inside one cell.
-        bias = AO_CELL * (1.0 + 1.5 * np.sqrt(1.0 - c * c) / np.maximum(c, 0.12))
-        front = depth[((pb - lo_b) / AO_CELL).astype(np.int64) * width + ((pa - lo_a) / AO_CELL).astype(np.int64)]
-        seen[facing] += c * (pd >= front - bias)
-        weight[facing] += c
-    ao = seen / np.maximum(weight, 1e-9)
-    out, at = [], 0
-    for p in parts:
-        out.append(ao[at:at + len(p["positions"])])
-        at += len(p["positions"])
-    return out
+        maps.append((d, u, v, lo_a, lo_b, width, depth))
+
+    def seen(points, normals):
+        total = np.zeros(len(points))
+        weight = np.zeros(len(points))
+        for d, u, v, lo_a, lo_b, width, depth in maps:
+            cos = normals @ d
+            facing = cos > 0.05
+            pa, pb, pd = points[facing] @ u, points[facing] @ v, points[facing] @ d
+            c = cos[facing]
+            # A face leaning away from the direction spans more depth inside one cell.
+            bias = AO_CELL * (1.0 + 1.5 * np.sqrt(1.0 - c * c) / np.maximum(c, 0.12))
+            at = np.clip(((pb - lo_b) / AO_CELL).astype(np.int64), 0, len(depth) // width - 1) * width + np.clip(((pa - lo_a) / AO_CELL).astype(np.int64), 0, width - 1)
+            total[facing] += c * (pd >= depth[at] - bias)
+            weight[facing] += c
+        return total / np.maximum(weight, 1e-9)
+
+    return seen
 
 
-def roles(part, params):
+def pieces(part):
+    """Per vertex, which piece it is on: the triangles of one material joined through shared points."""
+    triangles, materials = part["triangles"], part["materials"]
+    _, point = np.unique(np.column_stack([np.round(part["positions"] / WELD).astype(np.int64), materials]), axis=0, return_inverse=True)
+    point = point.reshape(-1)
+    tri = point[triangles]
+    edges = np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]]])
+    label = np.arange(point.max() + 1)
+    while True:
+        low = np.minimum(label[edges[:, 0]], label[edges[:, 1]])
+        new = label.copy()
+        np.minimum.at(new, edges[:, 0], low)
+        np.minimum.at(new, edges[:, 1], low)
+        new = new[new]
+        if (new == label).all():
+            return label[point]
+        label = new
+
+
+def roles(part, piece, params):
+    """Per vertex its role, and per piece named in the model's table the share of its triangles it keeps."""
     name = part["name"]
     if name == "body":
         table = params["body_roles"]
         role = np.array([table[int(m)] for m in part["materials"]], dtype=np.int64)
-    else:
-        role = np.full(len(part["positions"]), params["part_roles"].get(name, CONTROL), dtype=np.int64)
-    if name in params["glow"]:
-        x = part["positions"][:, 0]
-        half = max(abs(x.min()), abs(x.max()))
-        side = np.abs(x) > half * params["glow"][name]
-        role[side] = GLOW
-    return role
+        keeps = {}
+        for at, to, keep in params["pieces"]:
+            nearest = np.argmin(np.linalg.norm(part["positions"] - np.array(at), axis=1))
+            role[piece == piece[nearest]] = to
+            if keep is not None:
+                keeps[int(piece[nearest])] = keep
+        return role, keeps
+    return np.full(len(part["positions"]), params["part_roles"].get(name, CONTROL), dtype=np.int64), {}
 
 
-def weld(part, role, ao, cell):
-    """Vertex clustering: one vertex per grid cell, source material, normal direction and role.
+def lightbar(part, piece, role, share):
+    """Makes the part's two side edges pieces of their own that glow: the triangles wholly past `share` of its half width where they lie.
 
-    A cell's vertices of one material share a position, their mean, so a
-    crease stays closed, and two skins a hair apart (the front shell over the
-    back one at the grips) each keep to their own side.
+    The half width is taken per slice along z, the part being wider at one
+    end than the other.
     """
-    positions, normals = part["positions"], part["normals"]
-    grid = np.floor(positions / cell).astype(np.int64)
-    _, cell_id = np.unique(np.column_stack([grid, part["materials"]]), axis=0, return_inverse=True)
-    cell_id = cell_id.reshape(-1)
-    cells = cell_id.max() + 1
-    centre = np.zeros((cells, 3))
-    np.add.at(centre, cell_id, positions)
-    centre /= np.bincount(cell_id, minlength=cells)[:, None]
+    positions, triangles = part["positions"], part["triangles"]
+    z = positions[:, 2]
+    slices = 24
+    at = np.clip(((z - z.min()) / (z.max() - z.min()) * slices).astype(np.int64), 0, slices - 1)
+    half = np.zeros(slices)
+    np.maximum.at(half, at, np.abs(positions[:, 0]))
+    x = (positions[:, 0] / (half[at] * share))[triangles]
+    for side, strip in enumerate(((x > 1.0).all(axis=1), (x < -1.0).all(axis=1))):
+        corners = triangles[strip].reshape(-1)
+        piece[corners] = piece.max() + 1 + side
+        role[corners] = GLOW
 
-    bucket = np.round(normals * 1.5).astype(np.int64)
-    key = np.column_stack([cell_id, bucket, role])
-    _, first, vertex_id = np.unique(key, axis=0, return_index=True, return_inverse=True)
-    vertex_id = vertex_id.reshape(-1)
-    count = len(first)
-    normal = np.zeros((count, 3))
-    np.add.at(normal, vertex_id, normals)
-    normal /= np.maximum(np.linalg.norm(normal, axis=1), 1e-9)[:, None]
-    shade = np.zeros(count)
-    np.add.at(shade, vertex_id, ao)
-    shade /= np.bincount(vertex_id, minlength=count)
 
-    tri_cells = cell_id[part["triangles"]]
-    alive = (tri_cells[:, 0] != tri_cells[:, 1]) & (tri_cells[:, 1] != tri_cells[:, 2]) & (tri_cells[:, 0] != tri_cells[:, 2])
+def thin(part, piece, role, seen, keep, keeps):
+    """The part with each piece thinned to `keep` of its triangles (or its own share in `keeps`), a vertex per point, normal and role.
+
+    Pieces are thinned one at a time and never joined: two a hair apart (a
+    DualSense's wing lying over its middle) welded wherever their edges
+    happened to share a grid cell and stayed apart wherever they did not,
+    and the gap between them drew as dashes.
+
+    A corner's normal is the mean of the source normals that collapsed into
+    its point and face the way its triangle does, so a rounded face still
+    shades smooth under triangles too large to say so themselves.
+    """
+    positions, normals, triangles = part["positions"], part["normals"], part["triangles"]
     if part["name"] == "body":
         # What no direction sees past the body itself never shows: the shell's inside.
-        alive &= (ao[part["triangles"]] > 0.004).any(axis=1)
-    triangles = vertex_id[part["triangles"][alive]]
-    # The same three vertices once, whatever corner a copy starts on.
-    turn = np.argmin(triangles, axis=1)
-    rolled = np.stack([np.take_along_axis(triangles, ((turn + k) % 3)[:, None], axis=1)[:, 0] for k in range(3)], axis=1)
-    triangles = np.unique(rolled, axis=0)
-
-    used = np.unique(triangles)
-    remap = np.full(count, -1, dtype=np.int64)
-    remap[used] = np.arange(len(used))
-    return {
-        "positions": centre[cell_id[first]][used],
-        "normals": normal[used],
-        "roles": role[first][used],
-        "ao": shade[used],
-        "triangles": remap[triangles],
-    }
+        triangles = triangles[(seen[triangles] > 0.004).any(axis=1)]
+    axis = np.argmax(np.abs(normals), axis=1)
+    way = axis * 2 + (np.take_along_axis(normals, axis[:, None], axis=1)[:, 0] > 0)
+    out = {"positions": [], "normals": [], "roles": []}
+    flipped = 0
+    for which in np.unique(piece[triangles[:, 0]]):
+        mine = triangles[piece[triangles[:, 0]] == which].reshape(-1)
+        _, first, index = np.unique(np.round(positions[mine] / WELD).astype(np.int64), axis=0, return_index=True, return_inverse=True)
+        points, faces, to = positions[mine][first], index.reshape(-1, 3), np.arange(len(first))
+        if len(faces) > SMALLEST:
+            target = max(SMALLEST, int(len(faces) * keeps.get(int(which), keep)))
+            p32, f32 = points.astype(np.float32), faces.astype(np.int32)
+            _, _, collapses = fast_simplification.simplify(p32, f32, target_count=target, return_collapses=True)
+            points, faces, to = fast_simplification.replay_simplification(p32, f32, collapses)
+            points, faces = points.astype(np.float64), faces.astype(np.int64)
+        # Per thinned point, its source normals summed by the way they face.
+        gathered = np.zeros((len(points), 6, 3))
+        np.add.at(gathered, (to[index.reshape(-1)], way[mine]), normals[mine])
+        unit = gathered / np.maximum(np.linalg.norm(gathered, axis=2), 1e-12)[:, :, None]
+        corners = points[faces]
+        face = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        face /= np.maximum(np.linalg.norm(face, axis=1), 1e-12)[:, None]
+        # A collapse can fold a triangle over onto its back: no source normal
+        # at any corner faces its way and one at every corner faces the
+        # other. It is turned to face the way the surface it stands for did.
+        agree = np.einsum("cwi,ci->cw", unit[faces.reshape(-1)], np.repeat(face, 3, axis=0))
+        folded = ~(agree > 0.5).any(axis=1).reshape(-1, 3).any(axis=1) & (agree < -0.5).any(axis=1).reshape(-1, 3).all(axis=1)
+        faces[folded] = faces[folded][:, [0, 2, 1]]
+        face[folded] *= -1
+        flipped += int(folded.sum())
+        face = np.repeat(face, 3, axis=0)
+        at = faces.reshape(-1)
+        along = np.einsum("cwi,ci->cw", unit[at], face) > 0.5
+        normal = (gathered[at] * along[:, :, None]).sum(axis=1)
+        length = np.linalg.norm(normal, axis=1)
+        normal = np.where(length[:, None] > 1e-9, normal / np.maximum(length, 1e-12)[:, None], face)
+        out["positions"].append(points[at])
+        out["normals"].append(normal)
+        out["roles"].append(np.full(len(at), role[mine[0]], dtype=np.int64))
+    corner, normal, corner_role = (np.concatenate(out[k]) for k in ("positions", "normals", "roles"))
+    key = np.column_stack([np.round(corner / WELD).astype(np.int64), np.round(normal * 64).astype(np.int64), corner_role])
+    _, first, vertex = np.unique(key, axis=0, return_index=True, return_inverse=True)
+    return {"positions": corner[first], "normals": normal[first], "roles": corner_role[first], "triangles": vertex.reshape(-1, 3), "turned": flipped}
 
 
 def bake(gltf_path, out_path, params):
     parts = load_parts(gltf_path, params["inside_out"])
-    occlusion = ambient_occlusion(parts)
+    seen = sky(parts)
     radius = 0.0
     blob = bytearray(MAGIC)
     blob += struct.pack("<H", len(parts))
     radius_at = len(blob)
     blob += struct.pack("<f", 0.0)
     total = [0, 0]
-    for part, ao in zip(parts, occlusion):
+    for part in parts:
         pivot = part["pivot"]
         radius = max(radius, float(np.linalg.norm(part["positions"] + pivot, axis=1).max()))
-        mesh = weld(part, roles(part, params), ao, params["cell"].get(part["name"], params["default_cell"]))
+        piece = pieces(part)
+        source = seen(part["positions"] + pivot, part["normals"])
+        keep = params["keep"].get(part["name"], params["default_keep"])
+        role, keeps = roles(part, piece, params)
+        if part["name"] in params["glow"]:
+            lightbar(part, piece, role, params["glow"][part["name"]])
+        mesh = thin(part, piece, role, source, keep, keeps)
+        mesh["ao"] = seen(mesh["positions"] + pivot, mesh["normals"])
         positions = mesh["positions"]
         if len(positions) >= 65536:
             raise SystemExit(f"{part['name']}: {len(positions)} vertices do not fit u16 indices")
@@ -312,7 +385,7 @@ def bake(gltf_path, out_path, params):
         blob += mesh["triangles"].astype("<u2").tobytes()
         total[0] += len(positions)
         total[1] += len(mesh["triangles"])
-        print(f"  {part['name']:<12} source {len(part['triangles']):6}  triangles {len(mesh['triangles']):6}  vertices {len(positions):6}")
+        print(f"  {part['name']:<12} source {len(part['triangles']):6}  triangles {len(mesh['triangles']):6}  vertices {len(positions):6}  turned {mesh['turned']:3}")
     struct.pack_into("<f", blob, radius_at, radius)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(bytes(blob))
@@ -352,6 +425,8 @@ def main(argv):
     repo = Path(__file__).resolve().parent.parent
     assets = Path(argv[0]) if len(argv) > 0 else Path.home() / "Developer/padscope/assets"
     out = Path(argv[1]) if len(argv) > 1 else repo / "crates/formalshell-rs/assets/controller"
+    if fast_simplification is None:
+        raise SystemExit("baking needs fast-simplification: uv run --with numpy --with fast-simplification tools/bake-pad-models.py")
     for model, params in MODELS.items():
         print(model)
         bake(assets / model / f"{model}.gltf", out / model / f"{model}.pad", params)

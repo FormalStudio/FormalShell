@@ -15,6 +15,7 @@ mod raster;
 mod render;
 mod view;
 
+use std::f64::consts::{PI, TAU};
 use std::time::{Duration, Instant};
 
 use fs_pad::dualsense::{MicLed, TriggerEffect};
@@ -24,6 +25,7 @@ use fs_theme::color::Rgba;
 use fs_theme::palette::ColorRole;
 
 use super::{Effect, Nav, Panel, View};
+use crate::motion::{Animated, Kind as Clock};
 use crate::services::devices::controller::{self, Cmd, Pad};
 use crate::services::state::{self, Field};
 use crate::services::wants::Source;
@@ -81,6 +83,9 @@ impl std::fmt::Display for Press {
 
 /// Two clicks on the model this close reset the camera.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+/// The camera's way back in spatial clocks: it can cross half a turn, where
+/// a card's own travel is a few hundred pixels.
+const RESET_CLOCKS: f64 = 2.0;
 
 /// The lightbar's fixed choices after the wallpaper's own colour.
 const SWATCHES: [[u8; 3]; 7] = [[0, 90, 255], [255, 30, 40], [0, 200, 80], [150, 60, 255], [255, 120, 0], [255, 60, 160], [255, 255, 255]];
@@ -90,18 +95,68 @@ const MOTORS: [&str; 4] = ["Left grip", "Right grip", "Left trigger", "Right tri
 /// What each adaptive trigger reports running, by the status nibble.
 const REPORTED: [&str; 4] = ["none", "feedback", "weapon", "vibration"];
 
+/// The camera, on its way back to its default after a double click.
+struct Orbit {
+    yaw: Animated,
+    pitch: Animated,
+}
+
+impl Default for Orbit {
+    fn default() -> Self {
+        let rest = Camera::default();
+        Self { yaw: Animated::new(rest.yaw.into(), Clock::Spatial.curve()), pitch: Animated::new(rest.pitch.into(), Clock::Spatial.curve()) }
+    }
+}
+
+impl Orbit {
+    fn at(&self, now: Instant) -> Camera {
+        Camera { yaw: self.yaw.value(now) as f32, pitch: self.pitch.value(now) as f32 }
+    }
+
+    fn jump(&mut self, to: Camera) {
+        // Kept within a turn, so the way back is never the long way round.
+        let yaw = (f64::from(to.yaw) + PI).rem_euclid(TAU) - PI;
+        self.yaw.jump(yaw);
+        self.pitch.jump(to.pitch.into());
+    }
+
+    fn reset(&mut self, now: Instant, ms: f64) {
+        let rest = Camera::default();
+        self.yaw.set(now, rest.yaw.into(), ms);
+        self.pitch.set(now, rest.pitch.into(), ms);
+    }
+
+    fn running(&self, now: Instant) -> bool {
+        self.yaw.running(now) || self.pitch.running(now)
+    }
+}
+
 #[derive(Default)]
 pub struct Controller {
-    camera: Camera,
+    orbit: Orbit,
     last_click: Option<Instant>,
     /// The trigger whose effect dropdown is open.
     menu: Option<usize>,
 }
 
+/// A DualSense at rest under the default camera, for the dev sheet: the
+/// model with no pad behind it.
+pub fn sample(v: &View) -> El {
+    El::custom(View3d {
+        kind: Kind::DualSense,
+        state: PadState::default(),
+        lightbar: None,
+        camera: Camera::default(),
+        height: v.theme.space.control_height * 5.0,
+        raster: v.raster,
+        on: "noop".into(),
+    })
+}
+
 impl Controller {
     /// The camera put `yaw` degrees round the pad and `pitch` above it.
     pub fn orbit(&mut self, yaw: f64, pitch: f64) {
-        self.camera = Camera { yaw: (yaw as f32).to_radians(), pitch: (pitch as f32).to_radians().clamp(Camera::PITCH.0, Camera::PITCH.1) };
+        self.orbit.jump(Camera { yaw: (yaw as f32).to_radians(), pitch: (pitch as f32).to_radians().clamp(Camera::PITCH.0, Camera::PITCH.1) });
     }
 }
 
@@ -405,11 +460,11 @@ impl Controller {
         let m = manual(fx.store);
         match (press, what) {
             (Press::Pick, What::Pick(i)) => self.pick(fx, *i),
-            (Press::View, What::Drag(dx, dy)) => self.camera.drag(*dx, *dy),
+            (Press::View, What::Drag(dx, dy)) => self.orbit.jump(self.orbit.at(Instant::now()).dragged(*dx, *dy)),
             (Press::View, What::Click) => {
                 let now = Instant::now();
                 if self.last_click.is_some_and(|at| now.duration_since(at) < DOUBLE_CLICK) {
-                    self.camera = Camera::default();
+                    self.orbit.reset(now, Clock::Spatial.ms(&fx.store.theme.theme) * RESET_CLOCKS);
                     self.last_click = None;
                 } else {
                     self.last_click = Some(now);
@@ -475,9 +530,14 @@ impl Panel for Controller {
         self.menu = None;
     }
 
+    fn closed(&mut self) {
+        view::release();
+    }
+
     fn wake(&self, v: &View) -> Option<Instant> {
         let pad = v.store.controller.active()?;
-        controller::live(&pad.device.id).filter(|(_, moving)| *moving).map(|_| v.now)
+        let moving = controller::live(&pad.device.id).is_some_and(|(_, moving)| moving);
+        (moving || self.orbit.running(v.now)).then_some(v.now)
     }
 
     fn body(&self, v: &View) -> El {
@@ -497,7 +557,7 @@ impl Panel for Controller {
             kind: pad.device.kind,
             state: live.clone(),
             lightbar: pad.leds.color,
-            camera: self.camera,
+            camera: self.orbit.at(v.now),
             height: sp.control_height * 7.5,
             raster: v.raster,
             on: Press::View.into(),
@@ -563,10 +623,37 @@ impl Panel for Controller {
     }
 
     fn status(&self) -> serde_json::Value {
-        let (triangles, build_us) = last_draw();
+        let [triangles, build_us, whole_triangles, whole_us] = last_draw();
+        let camera = self.orbit.at(Instant::now());
         serde_json::json!({
-            "camera": { "yaw": self.camera.yaw, "pitch": self.camera.pitch },
-            "view": { "triangles": triangles, "buildUs": build_us },
+            "camera": { "yaw": camera.yaw, "pitch": camera.pitch },
+            "view": { "triangles": triangles, "buildUs": build_us, "wholeTriangles": whole_triangles, "wholeUs": whole_us },
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reset_travels_back_the_short_way_and_lands_on_the_default() {
+        let rest = Camera::default();
+        let mut orbit = Orbit::default();
+        // A turn and most of another round the pad: the same place as -0.5.
+        orbit.jump(Camera { yaw: (TAU * 2.0 - 0.5) as f32, pitch: -0.4 });
+        let now = Instant::now();
+        assert!((orbit.at(now).yaw + 0.5).abs() < 1e-4, "kept within a turn: {}", orbit.at(now).yaw);
+        orbit.reset(now, 400.0);
+        let mid = orbit.at(now + Duration::from_millis(150));
+        assert!(orbit.running(now + Duration::from_millis(150)));
+        assert!(mid.yaw > -0.5 && mid.yaw < rest.yaw && mid.pitch > -0.4 && mid.pitch < rest.pitch, "part way back: {mid:?}");
+        let end = now + Duration::from_millis(400);
+        assert_eq!(orbit.at(end), rest);
+        assert!(!orbit.running(end));
+        // A drag part way takes the camera from where it has got to.
+        orbit.reset(now, 400.0);
+        orbit.jump(mid.dragged(10.0, 0.0));
+        assert!(!orbit.running(now) && (orbit.at(now).yaw - (mid.yaw - 10.0 * Camera::DRAG)).abs() < 1e-5);
     }
 }

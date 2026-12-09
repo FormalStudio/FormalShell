@@ -6,4 +6,4 @@ Changes: mesh split into one node per physical control with pivots; re-based int
 
 Sightline-authored replacement parts (first-party work, logos removed): btn_ps (plain btn_ps replacing the original logo-shaped part). Everything else is the third party's work as changed above. Not derived from any GoldenEye data.
 
-Changes for FormalShell (`tools/bake-pad-models.py`, the `.pad` file beside this one): textures and materials dropped for a role per vertex; vertices welded on a grid and the triangles that collapse removed; normals rebuilt from the faces; an ambient occlusion term baked per vertex; triangles no direction can see removed.
+Changes for FormalShell (`tools/bake-pad-models.py`, the `.pad` file beside this one): textures and materials dropped for a role per vertex; triangles no direction can see removed; each piece of the mesh thinned by quadric edge collapse; normals rebuilt from the faces; an ambient occlusion term baked per vertex.

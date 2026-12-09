@@ -2397,11 +2397,14 @@ switches the PulseAudio sink; turn those off with
 **Controller** is a game controller tester. The pad is drawn in 3D as it
 moves: sticks tilt, triggers travel, buttons sink and take the wallpaper's
 colour while held, the lightbar shows its colour, and a pad with motion
-sensors turns with your hands. It is a solid model under one light that
-stays put above it, so its face carries the sticks, the d-pad and the
-buttons' coloured symbols while its back is bare and in the shade. Drag the
-model to orbit it, double-click to
-put the camera back, and `Level` takes the pose you hold now as flat. Under it
+sensors turns with your hands. It is a solid model in the pad's own
+colours on a dark card and a light one alike (white shells, black trim, dark
+controls) under one light that stays put above it, so its face carries the
+sticks, the d-pad and the buttons' coloured symbols while its back is bare
+and in the shade. It opens seen as you hold it, from above with its face
+toward you. Drag the model to orbit it, the side nearest you following the
+pointer; double-click and the camera travels
+back, and `Level` takes the pose you hold now as flat. Under it
 sit both sticks, the triggers, a chip per button lit while held, a DualSense's
 touchpad with its fingers, and the gyro and accelerometer readings. The panel
 draws frames only while the pad moves.

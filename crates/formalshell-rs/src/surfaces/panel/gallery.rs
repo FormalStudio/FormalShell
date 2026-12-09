@@ -284,7 +284,16 @@ impl Panel for Gallery {
         )
         .fill();
 
-        let quick = w::column(s.row_gap, vec![w::panel_heading(s, "Quick settings / sample, not live"), quick_sample(s)]).width(Size::Px(s.panel_width_wide));
+        let quick = w::column(
+            s.row_gap,
+            vec![
+                w::panel_heading(s, "Quick settings / sample, not live"),
+                quick_sample(s),
+                w::panel_heading(s, "Controller / sample at rest, not live"),
+                super::controller::sample(v).fill(),
+            ],
+        )
+        .width(Size::Px(s.panel_width_wide));
         let top = w::row(s.section_gap, vec![controls, cell_column, quick, samples, token_column]).fill().top();
 
         let mut steps = Vec::new();

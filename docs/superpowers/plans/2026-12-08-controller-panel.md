@@ -48,9 +48,10 @@ are handled outside this tree).
 
 - `just cargo test -p fs-pad`, `just lint`.
 - `--panel controller` on the nested rig (no controller: the empty state).
-- `--controller`, vm_only: `dev/uhid-dualsense.py` makes a USB DualSense
+- `--controller`, vm_only: `dev/uhid-pad.py` makes a USB DualSense
   through `/dev/uhid` in the guest, so the kernel's hid-playstation binds a
-  real device (event nodes, LEDs, hidraw, battery supply). The leg reads
+  real device (event nodes, LEDs, hidraw, battery supply), and after it an
+  Xbox Wireless Controller on Bluetooth for the other model. The leg reads
   `controller status` against the stub's input, the stub's log of the
   output reports the shell sends (lightbar, player LEDs, mute LED, trigger
   effects, rumble), frames at both scales, at least 20 panel commits in 2s
