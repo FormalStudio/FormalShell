@@ -25,7 +25,7 @@ Guidance for Claude Code (claude.ai/code) when working in this repository.
 
 ## Verification loop
 
-There is no Nix anywhere: the macbook, g815 and e1504g carry none.
+There is no Nix anywhere: the macbook, the studio and g815 carry none.
 Everything that compiles or runs the shell goes through `dev/remote.sh` to
 g815, since neither mac a session runs from (the macbook, the studio) has
 pipewire, PAM or Wayland to link.
@@ -104,7 +104,7 @@ pipewire, PAM or Wayland to link.
   FAIL with seconds and slot in `results`, and exit non-zero on any
   failure. `FS_SMOKE_JOBS` caps the parallel runs.
 - **Both run every line twice**, at 1.25 (g815's panel) and at 1 (its
-  HDMI output, e1504g), and both have to pass; `results` marks the 1.25
+  HDMI output), and both have to pass; `results` marks the 1.25
   run `@1.25`. A rig run used to sit at 1 alone, which is how damage that
   left trails at 1.25 went unseen. A line carrying a leg that declares
   `leg_<n>_scale1 "<why>"` (probes that still read fixed pixels, a leg
@@ -230,8 +230,7 @@ How a run works:
   compositor that outlives `timeout` goes with it; a leftover carrying the
   run's config path fails the run.
 - `FS_CPU_QUOTA=10% FS_CPU_QUOTA_PERIOD=2ms` runs the shell alone under that
-  CPU quota in a scope of its own, the stand-in for e1504g in power saver
-  (its launcher and cold start numbers land in the same range). Every
+  CPU quota in a scope of its own, the stand-in for a slow laptop in power saver. Every
   budget leg (`--menu-budget`, `--idle`) is read under it.
 - Flags combine into one session, the legs taking turns in `leg_<n>_order`
   (`drives.sh`): each leg's drive starts once the previous one has exited
@@ -2012,10 +2011,10 @@ committed outputs as JSON, which `dev/remote.sh`, `dev/vm.sh` and
 Sessions run from the macbook or the studio (its key is in
 `hosts/g815/rig.star`'s `RIG_KEYS` beside the macbook's), neither of which
 has Wayland, so every build, check and smoke run happens on g815 through
-`dev/remote.sh` (the verification loop above). g815 runs CachyOS and
-e1504g openSUSE Tumbleweed, both managed by fspec (FormalSpec); the
-owner's spec is `~/.config/formalspec`
-(FormalSnake/dotfiles, branch `main`). Both are reachable over ssh with
+`dev/remote.sh` (the verification loop above). g815 is the one Linux host
+(e1504g was retired on 2026-12-05). It runs CachyOS, managed by fspec
+(FormalSpec); the owner's spec is `~/.config/formalspec`
+(FormalSnake/dotfiles, branch `main`). It is reachable over ssh with
 passwordless sudo.
 
 The rig lives in that spec: `hosts/g815/rig.star` declares the slot users
@@ -2026,28 +2025,30 @@ labwc that writes its socket name to
 `$XDG_RUNTIME_DIR/formalshell-rig-display`) and the tools the legs need.
 A slot user picks up a new group only when its user manager restarts
 (`sudo systemctl restart user@<uid>.service`). A leg that needs a tool g815
-lacks fails naming the openSUSE package; add it to the spec, not to the
+lacks fails naming the package; add it to the spec, not to the
 leg.
 
-Both hosts run FormalShell as the fspec package `formalshell`, built from a
-pinned rev with `dev/tarball.sh` in debian:bookworm (`system.star`). A
-change reaches them like this:
+g815 runs FormalShell as the fspec package `formalshell`, built from a
+pinned rev with `dev/tarball.sh` in debian:bookworm, and formalwm as the
+package `formalwm` beside it (`modules/linux/store.star`). A change reaches
+it like this:
 
 1. Push it to `FormalStudio/FormalShell`.
-2. Bump the formalshell `rev` in `~/.config/formalspec/system.star`.
-3. `fspec update formalshell` there, then commit and push the spec.
-4. `fspec apply --host g815` and `fspec apply --host e1504g` (g815 builds
-   for e1504g; never compile on e1504g).
+2. Bump the `formalshell` and `formalwm` revs in
+   `~/.config/formalspec/modules/linux/store.star` (and `SHOJI_REV` when
+   the ShojiWM pin moved).
+3. `fspec update formalshell formalwm xdg-desktop-portal-shojiwm` there,
+   then commit and push the spec.
+4. `fspec apply --host g815 --rev HEAD`, as yourself, never under sudo. A
+   new formalwm only runs after a relog.
 
-e1504g's `/etc/pam.d/formalshell-lock` is declared in that same
-`system.star`. The hosts are the place to confirm what the nested rig
+The host is the place to confirm what the nested rig
 cannot show (real GPU rendering, a real session bus owner, real hardware
-devices, e1504g's power-saver budgets), but they are NOT a test target: the
+devices), but it is NOT a test target: the
 host-session-safety and lock-screen rules below forbid running the shell,
 the theme engine or any compositor action against a live session there.
 Apply and look; anything that drives a surface goes through the nested
-rig, which on e1504g means `dev/smoke.sh` with `FS_RESULT` pointing at a
-result built on g815 and copied over.
+rig.
 
 The spec still carries the mac rig's `hosts/fstestmac` (`lima.yaml` for the
 VM, `host.star` for what ran in it), but no guest is made from it: bringing
