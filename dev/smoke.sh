@@ -81,6 +81,11 @@ for tool in pgrep pkill; do
   printf '#!/bin/sh\ncase " $* " in *" -u "*|*" -U "*|*" --euid "*|*" --uid "*) exec %s "$@" ;; esac\nexec %s -u "$(id -u)" "$@"\n' "$real" "$real" > "$proc_shim_dir/$tool"
   chmod 755 "$proc_shim_dir/$tool"
 done
+# A slot user is in the video group, which may write the host's own
+# backlight: --overnight dimmed the g815's panel to 1% every run. A leg that
+# wants brightnessctl puts its own shim ahead of this one (--brightness).
+printf '#!/bin/sh\necho "Failed to read any devices of class '"'"'backlight'"'"'." >&2\nexit 1\n' > "$proc_shim_dir/brightnessctl"
+chmod 755 "$proc_shim_dir/brightnessctl"
 export PATH="$proc_shim_dir:$PATH"
 
 legs=()
@@ -1393,6 +1398,10 @@ session_env=(
   "XDG_DATA_HOME=$iso_home/.local/share"
   "XDG_DATA_DIRS=$iso_home/.local/share${session_data_dirs:+:$session_data_dirs}"
   "XDG_CACHE_HOME=$iso_home/.cache"
+  # A command over ssh on an Arch host gets no LANG (only a login shell's
+  # profile reads locale.conf), and foot then prints its C-locale warning
+  # into the window --capture-text reads.
+  "LC_ALL=C.UTF-8"
 )
 if [ "$session_mode" = "nested" ]; then
   session_env+=("WAYLAND_DISPLAY=$wayland_display")

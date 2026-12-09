@@ -26,10 +26,9 @@ leg_overnight_drive() {
   write_script "$script" <<EOF
 #!/usr/bin/env bash
 $ipc call overnight enable > /dev/null 2>&1
-# The LED listing and the asusctl probe are Processes; both have to land in
-# the record before it is read.
-sleep 3
-$ipc call overnight status > "$overnight_status1_path" 2>&1
+# The record fills once the screens are read and the LED listing and the
+# asusctl probe land, which on the g815 is about 6s after the enable.
+until_jq 15 "$overnight_status1_path" '.restore.aura != null and .restore.leds != null' call overnight status
 "$grim_bin" "$overnight_active_path" > /dev/null 2>&1
 $ipc call overnight disable > /dev/null 2>&1
 sleep 1
