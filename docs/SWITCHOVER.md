@@ -71,16 +71,16 @@ stays on its honest unavailable state.
 
 ## What has run on real hardware
 
-Both development machines run FormalShell as their everyday Hyprland session
-on NixOS: e1504g (i3-N305, Intel graphics) since 2026-07-30 and g815
-(RTX 5070) since 2026-08-10. Every day that exercises the bar and its cells,
+FormalShell has been an everyday session on real hardware since
+2026-07-30: first on an i3-N305 laptop with Intel graphics (since retired),
+and on g815 (RTX 5070) since 2026-08-10. Every day that exercises the bar and its cells,
 the launcher, the panels, notifications, the screensaver, media and lyrics,
 and the lock screen against the real `formalshell-lock` PAM service, plus the
 iPhone integration, AirPlay, LocalSend and a calendar signed in through GNOME
 Online Accounts. Both machines log in through SDDM, so the greeter is not
 part of that.
 
-One nested run on e1504g (i3-N305, 8 GB, 1920x1080, power saver), measuring
+One nested run on the i3-N305 laptop (8 GB, 1920x1080, power saver), measuring
 the shell against the rewrite's budgets on 2026-10-07. RSS at 600 s was
 65 MB against a 120 MB ceiling. Three budgets failed: 1.46% CPU at idle
 against 0.0%, 174 ms from launcher toggle to first commit against 50 ms,
@@ -94,9 +94,8 @@ string or number from hardware gets formatted for display (signal strength,
 battery levels, device names). Daily use catches those as they appear, but no
 one has swept them systematically.
 
-The greeter is the login screen on both development hosts since
-2026-10-21: greetd under sway on the e1504g's Intel GPU and on the g815's
-RTX 5070, its backdrop and palette mirrored from the user's own shell.
+The greeter has been the login screen since 2026-10-21: greetd under sway
+on the N305 laptop's Intel GPU and on the g815's RTX 5070, its backdrop and palette mirrored from the user's own shell.
 
 ## What has only run in a VM
 
@@ -109,7 +108,7 @@ real there; the dmabuf path a real GPU would take is not.
 
 ## Rough edges to know about
 
-**The budgets are not met yet.** The e1504g numbers above are the current
+**The budgets are not met yet.** The N305 numbers above are the current
 state: a launcher open and a cold start are slower than the targets, and the
 idle shell is not yet at zero CPU.
 
@@ -121,7 +120,7 @@ that lists their neighbours.
 
 ## What "ready" would mean
 
-1. The e1504g budgets met, with the frame-time rows measured.
+1. The N305 budgets met, with the frame-time rows measured.
 2. `install.sh` run on bare metal on each distro family it supports, on
    x86_64 as well as aarch64.
 3. Screen recording proven on a real GPU.

@@ -8,14 +8,14 @@ disagrees, this plan's spec (written in task 1.1) wins.
 
 ## Facts this plan starts from (checked 2026-10-29)
 
-- Nix is gone from every host. The mac has no `nix` binary; g815 and e1504g
-  both run openSUSE Tumbleweed under fspec. `just build`, `just lint`, the
+- Nix is gone from every host. The mac has no `nix` binary; the Linux hosts
+  run under fspec. `just build`, `just lint`, the
   mac VM rig (`dev/vm.sh`, `nix/testvm.nix`) and the g815 slot rig all fail
   at `nix: command not found`. Nothing can be verified until phase 0 lands.
 - fspec ships the shell: `~/.config/formalspec/system.star:490` builds a
   pinned rev with `dev/tarball.sh` in debian:bookworm, cached as an OCI
   blob. Shipping a commit is: bump that rev, `fspec update formalshell`,
-  `fspec apply --host e1504g` (g815 builds).
+  `fspec apply --host g815`.
 - g815 has Hyprland, labwc and cargo on the system, so the nested rig can
   run natively there with no Nix at all.
 - Four presets (metamorphosis, retro, pantheon, cartridge) are JSON tables
@@ -82,7 +82,7 @@ disagrees, this plan's spec (written in task 1.1) wins.
    - fspec's own operation stream for installs and updates (3.2).
 7. **Performance is a gate, not a goal.** Before phase 1, `--r0-measure`
    and `--idle` record a baseline (idle CPU, RSS, wakeups, launcher open,
-   GPU use at idle) on g815 and e1504g's power-saver stand-in
+   GPU use at idle) on g815 and under the power-saver stand-in
    (`FS_CPU_QUOTA`). Every phase lands only at or under it; a feature that
    costs more says so in its commit and is cut or made opt-in. Idle stays
    at zero commits and no GPU work.
@@ -94,7 +94,7 @@ disagrees, this plan's spec (written in task 1.1) wins.
    positioning, optical sizes, tabular figures), and hit testing and focus
    from the element tree. A GPU renderer costs tens of MB of RSS per
    process for its device and atlases, so it is only taken where its CPU
-   saving outweighs that on e1504g.
+   saving outweighs that on a low-power laptop.
 
 9. **Blur is the compositor's, and never required.** The shell asks the
    compositor whether it blurs (Hyprland's `decoration:blur:enabled`;
@@ -163,7 +163,7 @@ disagrees, this plan's spec (written in task 1.1) wins.
 
 Each task is one subagent, sequential, ends with its verification command
 run and read, and lands as one commit. Every visible change is checked by
-reading the PNGs, then shipped to e1504g and photographed there with
+reading the PNGs, then shipped to g815 and photographed there with
 `grim` over ssh (reading the live screen, never driving it).
 
 ### Phase 0: a rig without Nix (done)
@@ -177,7 +177,7 @@ reading the PNGs, then shipped to e1504g and photographed there with
 - 0.3 A VM rig declared and kept by fspec on g815 (new fspec work) for the
   `vm_only` legs and the service checks that were NixOS VM tests. None of
   that coverage is dropped.
-- 0.4 CLAUDE.md tells the truth: g815 and e1504g are openSUSE under fspec,
+- 0.4 CLAUDE.md tells the truth: the Linux hosts run under fspec,
   shipping is a `rev` bump in `~/.config/formalspec/system.star`.
 - 0.5 The rig at the owner's scales (done, d007b0c8): smoke-affected and
   smoke-all run every line at 1.25 and at 1, `debug staleAudit` checks
@@ -200,7 +200,7 @@ reading the PNGs, then shipped to e1504g and photographed there with
   metamorphosis with their legs and IPC. Lock, unlock and the greeter
   handoff re-verified on their own.
 - 1.4 HIG pass over the token table and every surface, `gallery` leg as the
-  sheet. Ship to e1504g after 1.3 and after 1.4.
+  sheet. Ship to g815 after 1.3 and after 1.4.
 
 ### Phase 2: the launcher (done)
 
@@ -322,12 +322,12 @@ hardcoded black and the splash's ground is black already.
 
 `render.backend` (decision 10): `vello_hybrid` behind the existing scene,
 presented through dmabuf with damage kept, launcher first, then every
-surface. Lands only at or under the baseline on g815 and e1504g.
+surface. Lands only at or under the baseline on g815 and under the power-saver stand-in.
 
 Done 2026-11-01 as decided scope: every surface draws through `gpu.rs` when
 `render.backend` is `gpu`, and `auto` stays on the CPU on both Intel hosts.
 The Vulkan driver's resident floor is the reason, measured outside the
-shell: +29.7 MB to open on g815's rig (ARL) and +18.3 MB on e1504g (ADL-N),
+shell: +29.7 MB to open on g815's rig (ARL) and +18.3 MB on an ADL-N laptop,
 +25.2 MB and +14.6 MB still resident after dropping the device, trimming
 the heap and unloading the driver, against the gate's 2 MB RSS allowance
 (spec `2026-10-31-gpu-rendering.md` section 5). g815's NVIDIA offers no

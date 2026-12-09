@@ -435,8 +435,8 @@ for leg_name in ${active_legs[@]+"${active_legs[@]}"}; do
 done
 
 # FS_RESULT names a result built elsewhere and copied in (an unpacked
-# release tarball has the same layout), for a host that must not build
-# (e1504g): the result link points at it and nothing is compiled here.
+# release tarball has the same layout), for a host that must not build:
+# the result link points at it and nothing is compiled here.
 # dev/build.sh leaves result a directory, which `ln -sfn` would link into.
 if [ -n "${FS_RESULT:-}" ]; then
   rm -rf result
@@ -954,7 +954,7 @@ for leg_name in ${active_legs[@]+"${active_legs[@]}"}; do
 done
 shell_bin="$PWD/result/bin/formalshell"
 # FS_CPU_QUOTA=25% runs the shell alone under a CPU quota, in a transient
-# user scope of its own, so a fast machine stands in for e1504g's N305 in
+# user scope of its own, so a fast machine stands in for an N305 laptop in
 # power saver. systemd-run reaches the user manager over its private socket,
 # never the session's own bus. The scope is stopped after the session, and
 # its name puts it under dev/scoped-run.sh's sweep of leftover fs-run-*.
@@ -1387,7 +1387,7 @@ wm_config_tail >> "$cfg"
 
 # The systemctl shim keeps the nested compositor off the user manager it
 # shares with the host session (see host_env_names). The restore only runs
-# at exit, and a home-manager activation during a run restarted e1504g's
+# at exit, and a home-manager activation during a run restarted a host's
 # live formalshell.service onto the nested display, which took it down with
 # the session (2026-10-09).
 session_env=(
@@ -1418,7 +1418,7 @@ echo "session mode: $session_mode${vkms_device:+ ($vkms_device)}"
 # A stuck session would sit on the card (or on the host's screen)
 # indefinitely, and wm_command's timeout only reaches the pid it started: and behind a capability wrapper (NixOS's
 # /run/wrappers/bin/Hyprland) the real compositor outlived it, reparented
-# to pid 1 (e1504g, 2026-10-07). So the whole session runs in a transient user
+# to pid 1 (2026-10-07). So the whole session runs in a transient user
 # scope of its own and is torn down as a cgroup: every process in it gets
 # SIGTERM, then SIGKILL five seconds on, wherever it was reparented to.
 # systemd-run reaches the user manager over its private socket, never the
