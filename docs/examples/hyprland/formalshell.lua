@@ -489,19 +489,18 @@ hl.window_rule({
   immediate = true,
 })
 
--- ignore_alpha leaves anything at or below that opacity unblurred, which is
--- what keeps the bar strip's empty band between the cells clear.
+-- The shell publishes each blurred surface's cards as its blur region
+-- (ext-background-effect-v1, which Hyprland honours since 0.56): a layer
+-- that sends one is blurred inside it and nowhere else, whatever its rule's
+-- `blur` says, and one that sends an empty region (a scrim) is not blurred
+-- at all. So the casts, the transparent band between the bar's cells and the
+-- scrims stay clear by construction, at any `theme.surfaceOpacity`.
 --
--- The three modal namespaces below take 0.6 instead of 0.2: their layers cover
--- the whole output and carry a 0.5 black scrim, which falls under that mark and
--- so only darkens the desktop, while the 0.85 card stays over it and keeps its
--- blur. A `theme.surfaceOpacity` under 0.6 puts the card under the mark too and
--- loses the blur on those three (docs/USAGE.md).
---
--- The panel and notification namespaces take 0.6 too: their cards hang a
--- five-layer cast whose sum passes 0.2 just outside the card, so at 0.2
--- Hyprland would frost a halo round every panel and toast. The cast stays
--- under 0.6 and the 0.85 card over it.
+-- The launcher and the polkit dialog keep `ignore_alpha = 0.6`: their content
+-- sits on a subsurface, and Hyprland blurs a layer's subsurfaces with its
+-- root's rule, clipped only by a region of their own. The mark keeps the
+-- content's clear pixels from blurring over the card, and leaves those two
+-- cards unblurred under a `theme.surfaceOpacity` below 0.6 (docs/USAGE.md).
 --
 -- no_anim on every one of them: the shell animates its own surfaces (DESIGN.md
 -- section 1 Motion), so a compositor animation on the layer runs a second one
@@ -510,7 +509,6 @@ hl.layer_rule({
   name = "formalshell-bar",
   match = { namespace = "formalshell:bar" },
   blur = chrome.blur,
-  ignore_alpha = 0.2,
   no_anim = true,
 })
 
@@ -518,7 +516,6 @@ hl.layer_rule({
   name = "formalshell-panel",
   match = { namespace = "formalshell:panel" },
   blur = chrome.blur,
-  ignore_alpha = 0.6,
   no_anim = true,
 })
 
@@ -534,7 +531,6 @@ hl.layer_rule({
   name = "formalshell-radio",
   match = { namespace = "formalshell:radio" },
   blur = chrome.blur,
-  ignore_alpha = 0.6,
   no_anim = true,
 })
 
@@ -552,18 +548,15 @@ hl.layer_rule({
   name = "formalshell-osd",
   match = { namespace = "formalshell:osd" },
   blur = chrome.blur,
-  ignore_alpha = 0.2,
   no_anim = true,
 })
 
--- The window switcher's card is drawn at Gala's own 0.6 over the desktop, and
--- the rest of its layer is fully transparent, so the 0.2 mark keeps the blur
--- under the card and nowhere else. No scrim: the switcher dims nothing.
+-- The window switcher's card is drawn at Gala's own 0.6 over the desktop.
+-- No scrim: the switcher dims nothing.
 hl.layer_rule({
   name = "formalshell-switcher",
   match = { namespace = "formalshell:switcher" },
   blur = chrome.blur,
-  ignore_alpha = 0.2,
   no_anim = true,
 })
 
@@ -571,13 +564,12 @@ hl.layer_rule({
   name = "formalshell-tooltip",
   match = { namespace = "formalshell:tooltip" },
   blur = chrome.blur,
-  ignore_alpha = 0.2,
   no_anim = true,
 })
 
 -- The polkit consent card and a plugin's overlay are drawn at the same
--- surfaceOpacity every other card is, so they take the same blur, and their
--- scrims fall under the 0.6 mark above and darken the desktop instead.
+-- surfaceOpacity every other card is, so they take the same blur; their
+-- scrims send an empty region and only darken the desktop.
 hl.layer_rule({
   name = "formalshell-polkit",
   match = { namespace = "formalshell:polkit" },
@@ -590,18 +582,15 @@ hl.layer_rule({
   name = "formalshell-plugin-overlay",
   match = { namespace = "formalshell:plugin-overlay" },
   blur = chrome.blur,
-  ignore_alpha = 0.6,
   no_anim = true,
 })
 
 -- The toast cards are drawn at surfaceOpacity too; the layer between and
--- around them carries nothing but their casts, which the 0.6 mark above
--- leaves unblurred.
+-- around them carries nothing but their casts, which their region leaves out.
 hl.layer_rule({
   name = "formalshell-notifications",
   match = { namespace = "formalshell:notifications" },
   blur = chrome.blur,
-  ignore_alpha = 0.6,
   no_anim = true,
 })
 

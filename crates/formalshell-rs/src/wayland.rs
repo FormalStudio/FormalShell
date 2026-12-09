@@ -569,7 +569,7 @@ impl App {
             layer.set_exclusive_zone(if over { -1 } else { bar.zone() });
         }
         layer.commit();
-        let mut surface = Surface::new("bar", Backend::Gpu, layer, &self.shm, self.store.display.scales.on(output));
+        let mut surface = Surface::new("bar", Backend::Gpu, layer, &self.shm, self.store.display.scales.on(output)).glass();
         surface.set_output(self.output_name(output));
         surface.presize(bar.scene.size.w, bar.scene.size.h);
         let mut zones = Vec::new();
@@ -960,7 +960,7 @@ impl App {
             layer.set_input_region(Some(region.wl_region()));
             layer.commit();
         }
-        let mut surface = Surface::new("panel", Backend::Gpu, layer, &self.shm, self.store.display.scales.primary());
+        let mut surface = Surface::new("panel", Backend::Gpu, layer, &self.shm, self.store.display.scales.primary()).glass();
         surface.wait_map = true;
         surface
     }
@@ -1168,7 +1168,7 @@ impl App {
                 if self.tip_card.is_none() {
                     let size = self.output_size();
                     let layer = self.overlay("formalshell:tooltip", Layer::Overlay, Anchor::all(), (0, 0), -1);
-                    let mut surface = Surface::new("tooltip", Backend::Gpu, layer, &self.shm, self.store.display.scales.primary());
+                    let mut surface = Surface::new("tooltip", Backend::Gpu, layer, &self.shm, self.store.display.scales.primary()).glass();
                     surface.wait_map = true;
                     self.tip_card = Some(tooltip::Card::new(surface, (size.0 as i32, size.1 as i32)));
                 }

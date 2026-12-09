@@ -117,14 +117,14 @@ impl Modal {
         let theme = make.theme;
         let output = make.chrome.output;
         let (edge, inset, ends) = make.chrome.modal_ends();
-        // The scrim's alpha rides in its pixel, under the modal namespaces'
-        // `ignore_alpha`, so it only darkens and the card alone is blurred.
+        // The scrim's alpha rides in its pixel and it publishes an empty blur
+        // region, so it only darkens and the card alone is blurred.
         let tone = f64::from(theme.box_style(Role::Scrim, None).fill.a);
         let band = (inset > 0.0).then(|| {
             let size = if edge.is_vertical() { (inset as u32, 0) } else { (0, inset as u32) };
             let ls = make.layer(namespace, layer, crate::wayland::edge_anchor(edge), size);
             ls.commit();
-            PixelSurface::new(names[1], ls, tone, make.pixels, make.qh)
+            PixelSurface::new(names[1], ls, tone, make.pixels, make.qh).glass()
         });
         let ls = make.layer(namespace, layer, Anchor::all(), (0, 0));
         let i = inset as i32;
@@ -135,11 +135,11 @@ impl Modal {
             Edge::Left => ls.set_margin(0, 0, 0, i),
         }
         ls.commit();
-        let dim = PixelSurface::new(names[2], ls, tone, make.pixels, make.qh);
+        let dim = PixelSurface::new(names[2], ls, tone, make.pixels, make.qh).glass();
         let ls = make.layer(namespace, layer, Anchor::all(), (0, 0));
         ls.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
         ls.commit();
-        let surface = Surface::new(names[0], Backend::Gpu, ls, make.shm, make.scale);
+        let surface = Surface::new(names[0], Backend::Gpu, ls, make.shm, make.scale).glass();
         let rest = Rect::new(0.0, inset, 0.0, inset);
         let size = if edge.is_vertical() { (output.1, output.0) } else { output };
         let spec = CardSpec {

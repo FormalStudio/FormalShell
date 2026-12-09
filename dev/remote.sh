@@ -237,13 +237,14 @@ trap 'rig_slot_clean "$target"' EXIT
 # into the slot's manager environment, so that is not a safe place to read.
 # The rig's own directory goes first on PATH: it carries the Hyprland that
 # loads a patched aquamarine (`_rig()` in g815.star has the why), which
-# dev/smoke.sh finds there. The mac rig has neither: its sessions take a
+# dev/smoke.sh finds there. fspec's profile follows it, since CachyOS's bash
+# reads no profile for a command over ssh. The mac rig has neither: its sessions take a
 # vkms card, which dev/smoke.sh picks off the slot user's name. The guard
 # refuses to go on as anyone but a slot user.
 case "$rig" in
   g815)
     remote_env='unset HYPRLAND_INSTANCE_SIGNATURE
-     export PATH=/usr/local/libexec/formalshell-rig:$PATH
+     export PATH=/usr/local/libexec/formalshell-rig:/opt/fspec/current/bin:$PATH
      export WAYLAND_DISPLAY=$(cat "$XDG_RUNTIME_DIR/formalshell-rig-display")'
     ;;
   mac) remote_env='unset HYPRLAND_INSTANCE_SIGNATURE WAYLAND_DISPLAY' ;;

@@ -1441,6 +1441,34 @@ fn rounded(r: Rect, radius: f64) -> BezPath {
     RoundedRect::from_rect(r, radius.max(0.0)).to_path(0.1)
 }
 
+/// The body `node` fills, which a compositor blurs behind (a card, a band, a
+/// box), as the outline it is drawn on at scale 1 in scene pixels. `None`
+/// for a clear fill and for anything that is not a body: text, pictures,
+/// casts, rims, lines.
+pub fn glass(node: &crate::scene::Node) -> Option<BezPath> {
+    let paint = match &node.paint {
+        Paint::Faded { paint, .. } => &**paint,
+        paint => paint,
+    };
+    let clear = |c: &Rgba| c.to_u8()[3] == 0;
+    let b = node.bounds;
+    let rect = Rect::new(b.x as f64, b.y as f64, b.right() as f64, b.bottom() as f64);
+    let drawn = |fit: &Fit| {
+        let g = Grid::fit(Affine::IDENTITY, node.transform, 1.0, fit);
+        g.lift * g.drawn(&fit.outline).fill
+    };
+    match paint {
+        Paint::Rect { fill, radius } if !clear(fill) => Some(node.transform * rounded(rect, *radius as f64)),
+        Paint::Framed { fill, radius, width, .. } if !clear(fill) => {
+            Some(drawn(&Fit { outline: Outline::Box { rect, radius: *radius as f64, border: *width as f64 }, snap: Snap::Edges }))
+        }
+        Paint::Outlined { fit, fill, .. } if !clear(fill) => Some(drawn(fit)),
+        Paint::Face { from, to, radius, .. } if !clear(from) || !clear(to) => Some(node.transform * rounded(rect, *radius as f64)),
+        Paint::Shape { fill: Some((path, ink)), .. } if !clear(ink) => Some(node.transform * path.clone()),
+        _ => None,
+    }
+}
+
 /// A node's box where it lands, when its transform is a translation (or
 /// nothing); `None` for anything that scales, rotates or skews it.
 fn drawn_box(bounds: IRect, transform: Affine) -> Option<IRect> {

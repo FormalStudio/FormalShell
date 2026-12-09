@@ -70,6 +70,7 @@ paths = [
   "crates/formalshell-rs/src/text.rs",
   "crates/formalshell-rs/src/fontconfig.rs",
   "crates/formalshell-rs/src/surface.rs",
+  "crates/formalshell-rs/src/surface/blur.rs",
   "crates/formalshell-rs/src/wayland.rs",
   "crates/formalshell-rs/src/wayland/owner.rs",
   "crates/formalshell-rs/src/chrome.rs",
@@ -740,6 +741,11 @@ runs = ["--sky", "--theme-auto"]
 [[rule]]
 paths = ["crates/formalshell-rs/src/services/compositor/hyprland/mod.rs"]
 runs = ["--glass"]
+
+# The blur region every blurred surface publishes (ext-background-effect).
+[[rule]]
+paths = ["crates/formalshell-rs/src/surface/blur.rs"]
+runs = ["--glass", "--glass-behind", "--glass-behind --no-morph"]
 
 [[rule]]
 paths = ["crates/formalshell-rs/src/services/picker.rs", "crates/formalshell-rs/src/ipc/picker.rs"]

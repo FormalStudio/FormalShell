@@ -14,6 +14,10 @@ use smithay_client_toolkit::compositor::FrameCallbackData;
 use smithay_client_toolkit::dispatch2::Dispatch2;
 use smithay_client_toolkit::reexports::client::globals::{BindError, GlobalList};
 use smithay_client_toolkit::reexports::client::protocol::wl_buffer::WlBuffer;
+use smithay_client_toolkit::reexports::client::protocol::wl_compositor::WlCompositor;
+use smithay_client_toolkit::reexports::client::protocol::wl_region::WlRegion;
+use smithay_client_toolkit::reexports::protocols::ext::background_effect::v1::client::ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1;
+use smithay_client_toolkit::reexports::protocols::ext::background_effect::v1::client::ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1;
 use smithay_client_toolkit::reexports::client::protocol::wl_callback::WlCallback;
 use smithay_client_toolkit::reexports::client::protocol::wl_output::WlOutput;
 use smithay_client_toolkit::reexports::client::protocol::wl_shm;
@@ -41,6 +45,7 @@ use fs_types::IRect;
 use crate::trace;
 
 pub mod audit;
+pub mod blur;
 
 /// Past this many pending rects a buffer just takes their union.
 const STALE_LIMIT: usize = 8;
@@ -382,7 +387,10 @@ ignore_events!(
     WpSinglePixelBufferManagerV1,
     WpAlphaModifierV1,
     WpAlphaModifierSurfaceV1,
-    WlBuffer
+    WlBuffer,
+    WlCompositor,
+    WlRegion,
+    ExtBackgroundEffectSurfaceV1
 );
 
 /// The state a surface's objects dispatch to: the shell's or the greeter's.
@@ -397,6 +405,10 @@ pub trait Dispatcher:
     + Dispatch<WpAlphaModifierV1, Ignore>
     + Dispatch<WpAlphaModifierSurfaceV1, Ignore>
     + Dispatch<WlBuffer, Ignore>
+    + Dispatch<WlCompositor, Ignore>
+    + Dispatch<WlRegion, Ignore>
+    + Dispatch<ExtBackgroundEffectManagerV1, blur::Caps>
+    + Dispatch<ExtBackgroundEffectSurfaceV1, Ignore>
     + 'static
 {
 }
@@ -412,6 +424,10 @@ impl<D> Dispatcher for D where
         + Dispatch<WpAlphaModifierV1, Ignore>
         + Dispatch<WpAlphaModifierSurfaceV1, Ignore>
         + Dispatch<WlBuffer, Ignore>
+        + Dispatch<WlCompositor, Ignore>
+        + Dispatch<WlRegion, Ignore>
+        + Dispatch<ExtBackgroundEffectManagerV1, blur::Caps>
+        + Dispatch<ExtBackgroundEffectSurfaceV1, Ignore>
         + 'static
 {
 }
@@ -538,6 +554,8 @@ pub struct Surface<R: Role = LayerSurface> {
     backend: Backend,
     /// Ahead of `layer`, so its objects go before the surface they are on.
     scaler: Scaler,
+    /// The blur region it publishes, on a surface the compositor blurs.
+    glass: Option<blur::Glass>,
     pub layer: R,
     format: Format,
     shm: ShmGlobal,
@@ -768,6 +786,7 @@ impl<R: Role> Surface<R> {
             name,
             backend,
             scaler: Scaler::new(scale),
+            glass: None,
             layer,
             format: Format::of(shm),
             shm: ShmGlobal::of(shm),
@@ -861,6 +880,14 @@ impl<R: Role> Surface<R> {
     pub fn take_scale(&mut self, scale: f64) -> bool {
         let s = (scale * 120.0).round() as u32;
         self.scaler.preferred.0.swap(s, Ordering::Relaxed) != s
+    }
+
+    /// Publishes the bodies its scene fills as its blur region, with every
+    /// commit that changes them: for a surface whose namespace the
+    /// compositor blurs.
+    pub fn glass(mut self) -> Self {
+        self.glass = Some(blur::Glass::new());
+        self
     }
 
     /// Draws at `parent`'s scale, for a subsurface of it.
@@ -987,6 +1014,10 @@ impl<R: Role> Surface<R> {
         self.scaler.stretch(surface, size, qh);
         surface.attach(Some(&pixels.clear), 0, 0);
         surface.damage_buffer(0, 0, 1, 1);
+        if let Some(g) = &mut self.glass {
+            g.clear();
+            g.publish(self.name, surface, qh);
+        }
         if request {
             surface.frame(qh, FrameCallbackData(surface.clone()));
             self.frame_pending = true;
@@ -1232,6 +1263,10 @@ impl<R: Role> Surface<R> {
         let damage = std::mem::take(&mut self.raster);
         if audit::on() {
             self.audit = audit::reference(scene, self.renderer.scale(), self.renderer.is_gpu());
+        }
+        if let Some(g) = &mut self.glass {
+            g.take_scene(scene);
+            g.publish(self.name, self.layer.role_surface(), qh);
         }
         self.commit_frame(damage, scene.size, request, qh);
         self.clock.set(settling || !self.raster.is_empty());
@@ -1556,6 +1591,9 @@ pub struct PixelSurface {
     commits: u64,
     callbacks: u64,
     clock: Clock,
+    /// An empty blur region, for a scrim on a namespace the compositor
+    /// blurs: the card is what it blurs, never the dim.
+    glass: Option<blur::Glass>,
 }
 
 impl PixelSurface {
@@ -1582,7 +1620,14 @@ impl PixelSurface {
             commits: 0,
             callbacks: 0,
             clock: Clock::new(name),
+            glass: None,
         }
+    }
+
+    /// Publishes an empty blur region with its commits.
+    pub fn glass(mut self) -> Self {
+        self.glass = Some(blur::Glass::new());
+        self
     }
 
     pub fn configure(&mut self, width: i32, height: i32) {
@@ -1623,6 +1668,9 @@ impl PixelSurface {
         self.clock.set(request);
         let multiplier = (fade.clamp(0.0, 1.0) * u32::MAX as f64).round() as u32;
         let surface = self.layer.wl_surface();
+        if let Some(g) = &mut self.glass {
+            g.publish(self.name, surface, qh);
+        }
         if self.multiplier == Some(multiplier) && !self.resized {
             if request && self.commits > 0 {
                 surface.frame(qh, FrameCallbackData(surface.clone()));
@@ -1675,6 +1723,7 @@ impl PixelSurface {
 
 impl Drop for PixelSurface {
     fn drop(&mut self) {
+        self.glass = None;
         self.fade.destroy();
         self.viewport.destroy();
         self.buffer.destroy();
@@ -1697,6 +1746,7 @@ impl Pixels {
     /// The viewporter is the scaling one ([`bind_scaling`]), bound once.
     pub fn bind<D: Dispatcher>(globals: &GlobalList, qh: &QueueHandle<D>) -> Result<Self, BindError> {
         bind_scaling(globals, qh);
+        blur::bind(globals, qh);
         let viewporter = SCALING.get().and_then(|s| s.viewporter.clone()).ok_or(BindError::NotPresent)?;
         let single_pixel: WpSinglePixelBufferManagerV1 = globals.bind(qh, 1..=1, Ignore)?;
         let clear = single_pixel.create_u32_rgba_buffer(0, 0, 0, 0, qh, Ignore);

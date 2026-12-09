@@ -1004,14 +1004,17 @@ config turns the blur on and points it at the shell's layer namespaces
 stay opaque either way; the OSD pill is drawn at the same alpha as the line
 it buds off.
 
-The launcher and the polkit request cover the whole output and sit over a
-0.5 black scrim, so their layer rules (`formalshell:menu`,
-`formalshell:radio` and `formalshell:polkit`) leave anything at or below 0.6 unblurred: the scrim
-darkens the desktop and the card over it keeps its blur. `formalshell:panel`
-and `formalshell:notifications` take the same 0.6 so the casts round their
-cards are never blurred. A `surfaceOpacity`
-under 0.6 puts the card under that mark too and it loses its blur there;
-lower those namespaces' `ignore_alpha` to match if you want it back.
+The shell publishes each card as its surface's blur region
+(ext-background-effect-v1, `blurRegions` in `debug dump`), with rounded
+corners as strips inside the arc. Hyprland honours it since 0.56: a surface
+is blurred inside its cards and nowhere else, so the casts, the transparent
+band between the bar's cells and the 0.5 black scrim under the launcher and
+the polkit request stay clear at any `surfaceOpacity`. The two exceptions
+are `formalshell:menu` and `formalshell:polkit`, whose content sits on a
+subsurface Hyprland blurs with the root's rule: they keep `ignore_alpha =
+0.6`, so a `surfaceOpacity` under 0.6 leaves those two cards unblurred;
+lower their `ignore_alpha` to match if you want it back. formalwm does not
+read the region yet and blurs each namespace under its own mask.
 
 The shell asks fontconfig for `sans-serif` (words) and `monospace` (values)
 and never names a family, so the pair of faces is yours to pick. Geist Sans
