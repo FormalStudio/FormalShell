@@ -130,9 +130,12 @@ pub struct Spring {
     pub target: f64,
 }
 
-/// Below this distance and speed a spring has arrived.
-const REST_DISTANCE: f64 = 0.05;
-const REST_SPEED: f64 = 1.0;
+/// Below this distance and speed a spring has arrived. Half a logical pixel
+/// is Umbriel's; the speed keeps a spring still swinging out from landing
+/// early, since at the spatial families' omega (about 19) it carries the
+/// value under half a pixel further.
+const REST_DISTANCE: f64 = 0.5;
+const REST_SPEED: f64 = 10.0;
 
 impl Spring {
     pub fn at(value: f64) -> Self {
@@ -442,6 +445,23 @@ mod tests {
         );
         assert!(spring.resting());
         assert_eq!(spring.value, 100.0);
+    }
+
+    #[test]
+    fn a_tape_scroll_rests_once_it_is_under_half_a_pixel() {
+        let params = SpringParams::from_family(&Families::default().spatial);
+        let mut spring = Spring::at(0.0);
+        spring.target = 1000.0;
+        let mut frames = 0;
+        let mut last = 0.0;
+        while !spring.resting() {
+            last = spring.value;
+            spring.step(params, 1.0 / 144.0);
+            frames += 1;
+        }
+        // 98 frames at the old 0.05 px and 1 px/s.
+        assert!(frames <= 75, "{frames} frames");
+        assert!((1000.0 - last).abs() < 0.5, "the last move {}", 1000.0 - last);
     }
 
     #[test]
