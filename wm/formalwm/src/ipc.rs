@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use shojiwm_rs::{
     ipc::IpcServer,
     prelude::*,
-    ssd::{OutputTransformSnapshot, window_model::LayerKindSnapshot},
+    ssd::{OutputTransformSnapshot, OutputVrrState, window_model::LayerKindSnapshot},
 };
 
 use crate::{
@@ -317,6 +317,17 @@ fn layers() -> Vec<proto::Layer> {
         .collect()
 }
 
+fn vrr_state(state: OutputVrrState) -> proto::VrrState {
+    match state {
+        OutputVrrState::Off => proto::VrrState::Off,
+        OutputVrrState::Active => proto::VrrState::Active,
+        OutputVrrState::NotCapable => proto::VrrState::NotCapable,
+        OutputVrrState::Rejected => proto::VrrState::Rejected,
+        OutputVrrState::NeedsModeset => proto::VrrState::NeedsModeset,
+        _ => proto::VrrState::Other,
+    }
+}
+
 fn outputs() -> Vec<proto::Output> {
     COMPOSITOR
         .output
@@ -339,6 +350,11 @@ fn outputs() -> Vec<proto::Output> {
                 transform: transform(output.transform),
                 mirror_of: over.mirror.clone().unwrap_or_default(),
                 vrr: output.enabled && session::wants_vrr(&output),
+                vrr_state: if output.enabled {
+                    vrr_state(output.vrr)
+                } else {
+                    proto::VrrState::Off
+                },
                 // An output with no connector lists no modes; it has the one.
                 modes: output
                     .available_modes

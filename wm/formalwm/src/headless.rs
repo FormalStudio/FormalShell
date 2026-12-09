@@ -1842,13 +1842,75 @@ fn two_outputs_and_the_touchpad() {
         })
         .unwrap();
     };
+    // `outputs.get` carries both the ask and what the core made of it: an
+    // output with no connector cannot do VRR.
+    let mut shell = session.socket();
+    let row = |session: &mut Session, shell: &mut BufReader<UnixStream>, name: &str| {
+        let rows = session.call(shell, proto::method::OUTPUTS_GET, Value::Null);
+        let rows: Vec<proto::Output> = serde_json::from_value(rows).unwrap();
+        rows.into_iter().find(|row| row.name == name).unwrap()
+    };
+    // The row as it reads once `want` accepts it, or after 40 turns.
+    let settled = |session: &mut Session,
+                   shell: &mut BufReader<UnixStream>,
+                   name: &str,
+                   want: &dyn Fn(&proto::Output) -> bool| {
+        let mut seen = row(session, shell, name);
+        for _ in 0..40 {
+            if want(&seen) {
+                break;
+            }
+            session.roundtrip();
+            seen = row(session, shell, name);
+        }
+        seen
+    };
+    let vrr_row = |session: &mut Session,
+                   shell: &mut BufReader<UnixStream>,
+                   want: (bool, proto::VrrState)| {
+        let row = settled(session, shell, "TEST-2", &|row| {
+            (row.vrr, row.vrr_state) == want
+        });
+        (row.vrr, row.vrr_state)
+    };
+    let off = (false, proto::VrrState::Off);
+    let asked = (true, proto::VrrState::NotCapable);
     assert_eq!(vrr(&session), Some(false));
+    assert_eq!(vrr_row(&mut session, &mut shell, off), off);
     toggle();
     session.roundtrip();
     assert_eq!(vrr(&session), Some(true), "fullscreen, vrr is asked for");
+    assert_eq!(vrr_row(&mut session, &mut shell, asked), asked);
     toggle();
     session.roundtrip();
     assert_eq!(vrr(&session), Some(false));
+    assert_eq!(vrr_row(&mut session, &mut shell, off), off);
+
+    // An output made at 120 Hz runs at 120 Hz, and `outputs.set` changes
+    // its rate in place.
+    session.call(
+        &mut shell,
+        proto::method::OUTPUTS_CREATE,
+        json!({ "name": "FAST", "width": 1920, "height": 1080, "refresh": 120 }),
+    );
+    let mode = |session: &mut Session, shell: &mut BufReader<UnixStream>, hz: f64| {
+        let row = settled(session, shell, "FAST", &|row| row.refresh == hz);
+        (row.width, row.height, row.refresh)
+    };
+    assert_eq!(mode(&mut session, &mut shell, 120.0), (1920, 1080, 120.0));
+    session.call(
+        &mut shell,
+        proto::method::OUTPUTS_SET,
+        json!({ "name": "FAST", "refresh": 75 }),
+    );
+    assert_eq!(mode(&mut session, &mut shell, 75.0), (1920, 1080, 75.0));
+    session.call(
+        &mut shell,
+        proto::method::OUTPUTS_REMOVE,
+        json!({ "name": "FAST" }),
+    );
+    session.roundtrip();
+    drop(shell);
 
     // A window its rule confines the pointer to keeps it for as long as it
     // has the keyboard.

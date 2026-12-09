@@ -471,9 +471,34 @@ pub struct Output {
     pub transform: u8,
     /// The output it mirrors, empty when it does not.
     pub mirror_of: String,
+    /// What the engine asks of the core: its `vrr` policy and the
+    /// fullscreen window.
     pub vrr: bool,
+    /// What the core made of it. Absent from an older engine.
+    #[serde(default)]
+    pub vrr_state: VrrState,
     pub modes: Vec<Mode>,
     pub color: Color,
+}
+
+/// Whether an output runs at a variable refresh rate and, when it does not,
+/// why. Every value but `off` means VRR was asked for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum VrrState {
+    #[default]
+    Off,
+    Active,
+    /// The connector does not report `vrr_capable`, or it has no connector.
+    NotCapable,
+    /// The driver refused it on this mode; tried again on another mode or
+    /// connector.
+    Rejected,
+    /// It takes a modeset on this mode, which the core does not make for it.
+    NeedsModeset,
+    /// A reason this wire does not name yet.
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -521,6 +546,9 @@ pub struct OutputSet {
     pub width: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<i32>,
+    /// Hz, on an output `outputs.create` made, changed in place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh: Option<f64>,
 }
 
 /// `outputs.create`: an output with no connector, made while the session
@@ -536,6 +564,10 @@ pub struct OutputCreate {
     /// 1 when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<f64>,
+    /// Hz, which paces its frames: 60 when absent, and the core holds it to
+    /// 1 to 480.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh: Option<f64>,
 }
 
 /// `outputs.create`'s answer and `outputs.remove`'s params; only an output
@@ -808,11 +840,14 @@ mod tests {
         assert_eq!(to_value(&layers).unwrap(), wire);
 
         let create: OutputCreate = from_str(r#"{"width": 1920, "height": 1080}"#).unwrap();
-        assert_eq!((create.name, create.scale), (None, None));
+        assert_eq!((create.name, create.scale, create.refresh), (None, None, None));
         assert_eq!(
-            to_value(OutputCreate { name: Some("HEADLESS-2".into()), width: 1280, height: 720, scale: Some(2.0) }).unwrap(),
+            to_value(OutputCreate { name: Some("HEADLESS-2".into()), width: 1280, height: 720, scale: Some(2.0), refresh: None }).unwrap(),
             json!({ "name": "HEADLESS-2", "width": 1280, "height": 720, "scale": 2.0 })
         );
+        let fast: OutputCreate = from_str(r#"{"width": 1920, "height": 1080, "refresh": 120}"#).unwrap();
+        assert_eq!(fast.refresh, Some(120.0));
+        assert_eq!(to_value(&fast).unwrap(), json!({ "width": 1920, "height": 1080, "refresh": 120.0 }));
         assert_eq!(to_value(OutputRef { name: "HEADLESS-2".into() }).unwrap(), json!({ "name": "HEADLESS-2" }));
     }
 
@@ -825,6 +860,8 @@ mod tests {
         let resize: OutputSet = from_str(r#"{"name":"FS-1","width":1600,"height":900}"#).unwrap();
         assert_eq!((resize.width, resize.height, resize.scale), (Some(1600), Some(900), None));
         assert_eq!(to_value(&resize).unwrap(), json!({ "name": "FS-1", "width": 1600, "height": 900 }));
+        let rate: OutputSet = from_str(r#"{"name":"FS-1","refresh":120}"#).unwrap();
+        assert_eq!((rate.width, rate.refresh), (None, Some(120.0)));
         assert_eq!(from_str::<ZenSet>("{}").unwrap(), ZenSet::default());
         assert_eq!(from_str::<OverviewSet>(r#"{"open":true}"#).unwrap(), OverviewSet { open: Some(true) });
         let escape: BindEscape = from_str(r#"{"name":"menu","argv":null}"#).unwrap();
@@ -873,7 +910,16 @@ mod tests {
         });
         let output: Output = from_value(wire.clone()).unwrap();
         assert_eq!(output.color, Color::default());
-        assert_eq!(to_value(&output).unwrap(), wire);
+        assert_eq!(output.vrr_state, VrrState::Off);
+        let mut written = wire.clone();
+        written["vrrState"] = json!("off");
+        assert_eq!(to_value(&output).unwrap(), written);
+        for (state, word) in [(VrrState::Active, "active"), (VrrState::NeedsModeset, "needsModeset")] {
+            written["vrrState"] = json!(word);
+            assert_eq!(from_value::<Output>(written.clone()).unwrap().vrr_state, state);
+        }
+        written["vrrState"] = json!("someNewReason");
+        assert_eq!(from_value::<Output>(written).unwrap().vrr_state, VrrState::Other);
         let set: OutputSet = from_str(r#"{"name":"DP-1","mirror":""}"#).unwrap();
         assert_eq!((set.mirror.as_deref(), set.enabled, set.color), (Some(""), None, None));
     }

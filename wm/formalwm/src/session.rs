@@ -128,11 +128,31 @@ fn resized(
     Ok(Some(size).filter(|size| *size != now))
 }
 
+/// A refresh rate `outputs.create` or `outputs.set` asks for.
+fn refresh_rate(method: &str, refresh: Option<f64>) -> Result<Option<f64>, String> {
+    match refresh {
+        Some(hz) if !hz.is_finite() || hz <= 0.0 => {
+            Err(format!("{method}: {hz} is not a refresh rate"))
+        }
+        refresh => Ok(refresh),
+    }
+}
+
 pub fn override_output(request: proto::OutputSet) -> Result<(), String> {
     let now = CREATED.with(|created| created.borrow().get(&request.name).copied());
-    if let Some(size) = resized(&request.name, now, request.width, request.height)? {
+    let refresh = refresh_rate("outputs.set", request.refresh)?;
+    if refresh.is_some() && now.is_none() {
+        return Err(format!(
+            "outputs.set: `{}` is not an output outputs.create made, its refresh rate is its mode's",
+            request.name
+        ));
+    }
+    let size = resized(&request.name, now, request.width, request.height)?;
+    if let Some(size) = size.or(now.filter(|_| refresh.is_some())) {
         CREATED.with(|created| created.borrow_mut().insert(request.name.clone(), size));
-        COMPOSITOR.output.resize(&request.name, size.0, size.1);
+        COMPOSITOR
+            .output
+            .resize(&request.name, size.0, size.1, refresh);
     }
     OVERRIDES.with(|overrides| {
         let mut overrides = overrides.borrow_mut();
@@ -167,6 +187,7 @@ pub fn create_output(request: proto::OutputCreate) -> Result<String, String> {
     if scale.is_nan() || scale <= 0.0 {
         return Err(format!("outputs.create: {scale} is not a scale"));
     }
+    let refresh = refresh_rate("outputs.create", request.refresh)?;
     if let Some(name) = &request.name {
         let taken = COMPOSITOR.output.get(name).is_some()
             || CREATED.with(|created| created.borrow().contains_key(name));
@@ -181,6 +202,7 @@ pub fn create_output(request: proto::OutputCreate) -> Result<String, String> {
         width: request.width,
         height: request.height,
         scale: Some(scale),
+        refresh_rate: refresh,
     });
     CREATED.with(|created| {
         let size = (request.width, request.height);
@@ -745,7 +767,20 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
-    use super::resized;
+    use super::{refresh_rate, resized};
+
+    #[test]
+    fn a_refresh_rate_is_a_positive_number_of_hertz() {
+        assert_eq!(refresh_rate("outputs.create", None), Ok(None));
+        assert_eq!(refresh_rate("outputs.create", Some(120.0)), Ok(Some(120.0)));
+        for hz in [0.0, -60.0, f64::NAN, f64::INFINITY] {
+            assert!(
+                refresh_rate("outputs.set", Some(hz))
+                    .unwrap_err()
+                    .starts_with("outputs.set: ")
+            );
+        }
+    }
 
     #[test]
     fn outputs_set_resizes_only_an_output_outputs_create_made() {
