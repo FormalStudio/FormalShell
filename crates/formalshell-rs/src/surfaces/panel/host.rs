@@ -288,6 +288,10 @@ pub struct Host {
     /// The frame's height, the most the output leaves it and whether the
     /// content was cut to that, as of the last layout.
     pub fit: std::cell::Cell<(f64, f64, bool)>,
+    /// The height an overflowing body is shown at, by its own height, its
+    /// width and the room it had, so a frame that changed none of them
+    /// measures its rows once.
+    rows: std::cell::Cell<Option<([f64; 3], f64)>>,
     /// The card's `panel` name (a plugin's interned key, or the name of a
     /// card no `panel` verb opens: the gallery, the centre, a peek).
     name: &'static str,
@@ -351,6 +355,7 @@ impl Host {
             wake: None,
             content_settling: false,
             fit: std::cell::Cell::new((0.0, 0.0, false)),
+            rows: std::cell::Cell::new(None),
             name,
             from: Origin::Ipc,
             back: None,
@@ -534,7 +539,21 @@ impl Host {
         };
         let ends = f.top + f.foot;
         let max_content = (max_frame - ends - head - gap).max(0.0);
-        let height = ends + head + gap + content_h.min(max_content);
+        // A body past the room ends on a whole row, never part way down one.
+        let shown = if content_h > max_content {
+            let key = [content_h, content_w, max_content];
+            match self.rows.get() {
+                Some((k, shown)) if k == key => shown,
+                _ => {
+                    let shown = ui::fit_rows(&ui::row_ends(&body, content_w, theme, kit), content_h, max_content);
+                    self.rows.set(Some((key, shown)));
+                    shown
+                }
+            }
+        } else {
+            content_h
+        };
+        let height = ends + head + gap + shown;
         self.fit.set((height, max_frame, content_h > max_content));
         (width, height, content_h, self.module.follows(&v))
     }
