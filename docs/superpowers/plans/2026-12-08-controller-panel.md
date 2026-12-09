@@ -18,9 +18,10 @@ are handled outside this tree).
   (EVIOCGABS, EVIOCSFF, EVIOCRMFF) and the gyro complementary filter on a
   small local quaternion.
 - `tools/bake-pad-models.py`: the two CC BY glTFs into
-  `crates/formalshell-rs/assets/controller/{dualsense,xbox}.pad` (feature
-  edges with one or two face normals each, i16 positions per part), the
-  ATTRIBUTION.md files beside them. Read-only on padscope's assets.
+  `crates/formalshell-rs/assets/controller/{dualsense,xbox}.pad` (FSPAD v2:
+  per part an indexed triangle mesh welded on a grid, i16 positions, i8
+  normals rebuilt from the faces, a material role and a baked ambient
+  occlusion term per vertex), the ATTRIBUTION.md files beside them. Read-only on padscope's assets.
 - Service `services/devices/controller.rs`: discovery on an inotify watch of
   `/dev/input` (`Watch::dirs`), never a poll, while `Source::Controller` is
   wanted or manual lights are on; the readers (Async fds on the service
@@ -31,8 +32,11 @@ are handled outside this tree).
   off UPower (`Power::supplies`, by native path), event driven.
 - Lights: Auto writes nothing; Manual is `controllerLights` in state.json,
   applied to every pad now and on each reconnect.
-- Panel: wide (1.5 x popupWidthWide), the 3D view on top (CPU projection,
-  back-facing edges dropped, depth fade, one shape node per draw), then
+- Panel: wide (1.5 x popupWidthWide), the 3D view on top (`controller/raster.rs`,
+  a depth-buffered triangle rasterizer at 2x2 samples, and
+  `controller/render.rs`, a perspective orbit camera and per-vertex
+  lighting under a key light fixed in the room; one picture node per draw,
+  kept until the pad, the camera or the theme changes), then
   Inputs, Lights, Rumble, Adaptive triggers, the model credits. A free drag
   hit (`HitWhat::Drag`) in the ui kit carries the orbit. Outputs reset on
   close.

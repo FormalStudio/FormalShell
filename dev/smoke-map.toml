@@ -455,7 +455,7 @@ paths = ["crates/formalshell-rs/src/surfaces/panel/earbuds.rs", "crates/formalsh
 runs = ["--earbuds", "--headset-card"]
 
 [[rule]]
-paths = ["crates/formalshell-rs/src/surfaces/panel/controller.rs", "crates/formalshell-rs/src/surfaces/panel/controller/**", "crates/formalshell-rs/assets/controller/**", "crates/formalshell-rs/src/services/devices/controller.rs", "crates/formalshell-rs/src/ipc/controller.rs", "crates/fs-pad/**", "crates/formalshell-rs/src/surfaces/bar/cells/controller.rs"]
+paths = ["crates/formalshell-rs/src/surfaces/panel/controller.rs", "crates/formalshell-rs/src/surfaces/panel/controller/**", "crates/formalshell-rs/assets/controller/**", "crates/formalshell-rs/src/services/devices/controller.rs", "crates/formalshell-rs/src/ipc/controller.rs", "crates/fs-pad/**", "crates/formalshell-rs/src/surfaces/bar/cells/controller.rs", "tools/bake-pad-models.py", "dev/pad-views.py", "dev/uhid-dualsense.py"]
 runs = ["--controller", "--panel controller"]
 
 [[rule]]

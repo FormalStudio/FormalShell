@@ -1,12 +1,17 @@
 //! `controller`: the connected pads, the shown one's live readings while
-//! the panel reads them, a pick, `recenter`, which levels the model, and
+//! the panel reads them, a pick, `recenter`, which levels the model,
+//! `orbit`, which puts the open panel's camera at a yaw and a pitch in
+//! degrees (0 and 52 at rest, a negative pitch under the pad), and
 //! `set`, the panel's own controls: `lights auto|manual`, `color rrggbb`,
 //! `brightness`/`guide` 0..255, `players 135` (the lit ones, or `none`),
-//! `mic off|on|pulse`, which write state.json as the panel does, and
+//! `mic off|on|pulse`, which write state.json as the panel does, each as
+//! its own edit so calls a script fires together all hold, and
 //! `rumble-<left|right|lt|rt>` 0..1 and `trigger-<left|right> <effect>`,
 //! which only reach a pad while the panel is open.
 
+use fs_chrome::bar::panels::PanelId;
 use fs_pad::dualsense::{MicLed, TriggerEffect};
+use fs_pad::lights::Edit;
 use serde_json::json;
 
 use super::registry::{Function, Json, Reply, Target, Type, Value, ok};
@@ -14,6 +19,7 @@ use crate::services::devices::controller::{self, Cmd, Pad, State};
 use crate::services::devices::power::Power;
 use crate::services::state::{self, Field};
 use crate::services::wants::{self, Source};
+use crate::surfaces::panel::controller::Controller;
 use crate::wayland::App;
 
 pub fn target() -> Target<App> {
@@ -24,6 +30,7 @@ pub fn target() -> Target<App> {
             Function { name: "status", params: &[], ret: Type::String, call: status },
             Function { name: "select", params: &[("id", Type::String)], ret: Type::String, call: select },
             Function { name: "recenter", params: &[], ret: Type::String, call: recenter },
+            Function { name: "orbit", params: &[("yaw", Type::Real), ("pitch", Type::Real)], ret: Type::String, call: orbit },
             Function {
                 name: "set",
                 params: &[("control", Type::String), ("value", Type::String)],
@@ -92,8 +99,8 @@ fn status(app: &mut App, _: &[Value]) -> Reply {
             "triggerEffects": s.trigger_effects,
         });
     }
-    let (edges, build_us) = crate::surfaces::panel::controller::last_draw();
-    out["view"] = json!({ "edges": edges, "buildUs": build_us });
+    let (triangles, build_us) = crate::surfaces::panel::controller::last_draw();
+    out["view"] = json!({ "triangles": triangles, "buildUs": build_us });
     Ok(out)
 }
 
@@ -111,6 +118,14 @@ fn recenter(_: &mut App, _: &[Value]) -> Reply {
     ok()
 }
 
+fn orbit(app: &mut App, args: &[Value]) -> Reply {
+    match app.panel_mut::<Controller>(PanelId::Controller) {
+        Some(panel) => panel.orbit(args[0].real(), args[1].real()),
+        None => return Err("orbit needs the controller panel open".into()),
+    }
+    ok()
+}
+
 fn number<T: std::str::FromStr>(value: &str, what: &str) -> Result<T, String> {
     value.parse().map_err(|_| format!("bad {what} '{value}'"))
 }
@@ -118,23 +133,20 @@ fn number<T: std::str::FromStr>(value: &str, what: &str) -> Result<T, String> {
 fn set(app: &mut App, args: &[Value]) -> Reply {
     let (control, value) = (args[0].str(), args[1].str());
     let c = &app.store.controller;
-    let mut m = app.store.state.data.controller_lights.clone().unwrap_or_default();
     let output = |what: &str| if c.caps.is_none() { Err(format!("{what} needs the controller panel open")) } else { Ok(()) };
-    match control {
-        "lights" => {
-            m.manual = match value {
-                "auto" => false,
-                "manual" => true,
-                _ => return Err(format!("bad lights '{value}', expected auto or manual")),
-            }
-        }
+    let edit = match control {
+        "lights" => Edit::Manual(match value {
+            "auto" => false,
+            "manual" => true,
+            _ => return Err(format!("bad lights '{value}', expected auto or manual")),
+        }),
         "color" => {
             let hex = value.trim_start_matches('#');
             let rgb = (hex.len() == 6).then(|| u32::from_str_radix(hex, 16).ok()).flatten().ok_or_else(|| format!("bad color '{value}'"))?;
-            m.color = [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8];
+            Edit::Color([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8])
         }
-        "brightness" => m.brightness = number(value, "brightness")?,
-        "guide" => m.guide = number(value, "guide")?,
+        "brightness" => Edit::Brightness(number(value, "brightness")?),
+        "guide" => Edit::Guide(number(value, "guide")?),
         "players" => {
             let mut lit = [false; 5];
             if value != "none" {
@@ -145,9 +157,9 @@ fn set(app: &mut App, args: &[Value]) -> Reply {
                     }
                 }
             }
-            m.players = lit;
+            Edit::Players(lit)
         }
-        "mic" => m.mic = MicLed::ALL.into_iter().find(|l| l.label().eq_ignore_ascii_case(value)).ok_or_else(|| format!("bad mic '{value}'"))?,
+        "mic" => Edit::Mic(MicLed::ALL.into_iter().find(|l| l.label().eq_ignore_ascii_case(value)).ok_or_else(|| format!("bad mic '{value}'"))?),
         _ => {
             if let Some(motor) = control.strip_prefix("rumble-") {
                 let i = ["left", "right", "lt", "rt"].iter().position(|m| *m == motor).ok_or_else(|| format!("no control '{control}'"))?;
@@ -169,7 +181,7 @@ fn set(app: &mut App, args: &[Value]) -> Reply {
             }
             return Err(format!("no control '{control}'"));
         }
-    }
-    state::set(vec![Field::ControllerLights(Some(m))]);
+    };
+    state::set(vec![Field::ControllerLight(edit)]);
     ok()
 }

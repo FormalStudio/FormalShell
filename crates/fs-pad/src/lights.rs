@@ -42,6 +42,31 @@ impl Default for Manual {
     }
 }
 
+/// One change to [`Manual`], so a writer names what it changes and two
+/// landing together both hold.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Edit {
+    Manual(bool),
+    Color([u8; 3]),
+    Brightness(u8),
+    Players([bool; 5]),
+    Mic(MicLed),
+    Guide(u8),
+}
+
+impl Manual {
+    pub fn edit(&mut self, edit: Edit) {
+        match edit {
+            Edit::Manual(on) => self.manual = on,
+            Edit::Color(c) => self.color = c,
+            Edit::Brightness(b) => self.brightness = b,
+            Edit::Players(lit) => self.players = lit,
+            Edit::Mic(mic) => self.mic = mic,
+            Edit::Guide(g) => self.guide = g,
+        }
+    }
+}
+
 impl Leds {
     pub fn of(device: &Device) -> Leds {
         let named = |suffix: &str| device.leds.iter().find(|p| file_name(p).ends_with(suffix)).cloned();

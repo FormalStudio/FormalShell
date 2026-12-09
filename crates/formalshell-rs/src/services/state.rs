@@ -75,6 +75,10 @@ macro_rules! keys {
             /// quick edits never undo each other. Diffs carry the whole
             /// `Settings`.
             SettingKey(String, Option<Value>),
+            /// One change to the controller's manual lights: a setter only,
+            /// applied onto the record as it is when it lands, for the
+            /// same reason. Diffs carry the whole `ControllerLights`.
+            ControllerLight(fs_pad::lights::Edit),
         }
 
         impl Field {
@@ -83,6 +87,7 @@ macro_rules! keys {
                     $(Field::$variant(v) => data.$field = v,)*
                     Field::Pick(choice) => data.pick(choice),
                     Field::SettingKey(path, v) => super::config::set_path(&mut data.settings, &path, v),
+                    Field::ControllerLight(edit) => data.controller_lights.get_or_insert_default().edit(edit),
                 }
             }
         }
@@ -884,5 +889,14 @@ mod tests {
         ]);
         assert_eq!(diff, Diff(vec![Field::Settings(json!({"layout": "sidebar"}))]));
         assert_eq!(Data::parse(r#"{"settings":[1]}"#).unwrap().settings, json!({}));
+    }
+
+    #[test]
+    fn controller_light_edits_landing_together_all_hold() {
+        use fs_pad::lights::{Edit, Manual};
+        let mut data = Data::default();
+        let diff = data.set(vec![Field::ControllerLight(Edit::Manual(true)), Field::ControllerLight(Edit::Color([255, 0, 0]))]);
+        let want = Manual { manual: true, color: [255, 0, 0], ..Manual::default() };
+        assert_eq!(diff, Diff(vec![Field::ControllerLights(Some(want))]));
     }
 }

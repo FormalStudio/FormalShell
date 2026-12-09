@@ -697,9 +697,12 @@ impl Owner for Cards {
             }
             // A scroll waits out a frame already on its way, and the frame
             // that draws it asks for the next callback.
-            let held = h.paced && h.win.surface.frame_pending();
+            let pending = h.win.surface.frame_pending();
+            let held = h.paced && pending;
             let animating = h.animating(now) || h.content_animating(now);
-            if (app.panel_dirty || animating) && !held {
+            // A card moving on its own clock draws again when the frame on
+            // its way lands, so a turn before then would draw one never shown.
+            if (app.panel_dirty || animating && !pending) && !held {
                 h.sync_region(&app.compositor, &strip);
                 h.layout(&app.store, theme, &mut app.kit, now);
             }

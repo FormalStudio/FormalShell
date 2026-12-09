@@ -221,6 +221,7 @@
 --panel monitor
 --panel trayoverflow
 --controller
+--controller --light
 --device-routes
 --launcher-send
 --firefox-install

@@ -2393,8 +2393,12 @@ switches the PulseAudio sink; turn those off with
 `earbuds config set auto-pause off` and `earbuds config set smart-sink off`.
 
 **Controller** is a game controller tester. The pad is drawn in 3D as it
-moves: sticks tilt, triggers travel, buttons sink, and a pad with motion
-sensors turns with your hands. Drag the model to orbit it, double-click to
+moves: sticks tilt, triggers travel, buttons sink and take the wallpaper's
+colour while held, the lightbar shows its colour, and a pad with motion
+sensors turns with your hands. It is a solid model under one light that
+stays put above it, so its face carries the sticks, the d-pad and the
+buttons' coloured symbols while its back is bare and in the shade. Drag the
+model to orbit it, double-click to
 put the camera back, and `Level` takes the pose you hold now as flat. Under it
 sit both sticks, the triggers, a chip per button lit while held, a DualSense's
 touchpad with its fingers, and the gyro and accelerometer readings. The panel
@@ -2567,6 +2571,7 @@ Controller:
 fs controller status                  # the pads, the shown one's live readings while the panel is open
 fs controller select <id>             # show this pad
 fs controller recenter                # take the pad's pose now as flat
+fs controller orbit 140 -35           # the camera's yaw and pitch in degrees (0 52 at rest, negative under the pad); panel open only
 fs controller set lights manual       # auto | manual
 fs controller set color ff2040        # the lightbar, while lights are manual
 fs controller set brightness 200      # 0-255, also guide for an Xbox pad's guide button

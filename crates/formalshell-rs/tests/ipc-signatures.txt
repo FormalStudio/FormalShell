@@ -105,6 +105,7 @@ target controller
   function status(): string
   function select(id: string): string
   function recenter(): string
+  function orbit(yaw: real, pitch: real): string
   function set(control: string, value: string): string
 target display
   function scale(output: string, scale: real): string

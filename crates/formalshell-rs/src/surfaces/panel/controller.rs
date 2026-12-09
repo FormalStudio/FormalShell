@@ -11,12 +11,14 @@
 
 mod model;
 mod plots;
+mod raster;
+mod render;
 mod view;
 
 use std::time::{Duration, Instant};
 
 use fs_pad::dualsense::{MicLed, TriggerEffect};
-use fs_pad::lights::Manual;
+use fs_pad::lights::{Edit, Manual};
 use fs_pad::{Control, Kind, PadState};
 use fs_theme::color::Rgba;
 use fs_theme::palette::ColorRole;
@@ -30,7 +32,8 @@ use crate::surfaces::bar::cells::controller::level;
 use crate::ui::el::Opt;
 use crate::ui::{El, Event, On, Variant, What, w};
 use plots::{Stick, Touchpad};
-use view::{Camera, View3d};
+use render::Camera;
+use view::View3d;
 
 pub use view::last_draw;
 
@@ -95,12 +98,19 @@ pub struct Controller {
     menu: Option<usize>,
 }
 
+impl Controller {
+    /// The camera put `yaw` degrees round the pad and `pitch` above it.
+    pub fn orbit(&mut self, yaw: f64, pitch: f64) {
+        self.camera = Camera { yaw: (yaw as f32).to_radians(), pitch: (pitch as f32).to_radians().clamp(Camera::PITCH.0, Camera::PITCH.1) };
+    }
+}
+
 fn manual(store: &store::Store) -> Manual {
     store.state.data.controller_lights.clone().unwrap_or_default()
 }
 
-fn save(m: Manual) {
-    state::set(vec![Field::ControllerLights(Some(m))]);
+fn save(edit: Edit) {
+    state::set(vec![Field::ControllerLight(edit)]);
 }
 
 fn rgb(c: [u8; 3]) -> Rgba {
@@ -366,16 +376,10 @@ impl Controller {
     /// Steps or sets one of the panel's values; `f` maps the current
     /// fraction (0..1) to the new one.
     fn slide(&mut self, fx: &Effect, press: Press, f: impl Fn(f64) -> f64) {
-        let mut m = manual(fx.store);
+        let m = manual(fx.store);
         match press {
-            Press::Brightness => {
-                m.brightness = byte(f(m.brightness as f64 / 255.0) as f32);
-                save(m);
-            }
-            Press::Guide => {
-                m.guide = byte(f(m.guide as f64 / 255.0) as f32);
-                save(m);
-            }
+            Press::Brightness => save(Edit::Brightness(byte(f(m.brightness as f64 / 255.0) as f32))),
+            Press::Guide => save(Edit::Guide(byte(f(m.guide as f64 / 255.0) as f32))),
             Press::Rumble(i) => Self::set_rumble(fx, i, f(fx.store.controller.rumble[i] as f64) as f32),
             Press::Param(i, k) => Self::set_param(fx, i, k, |value, lo, hi| {
                 let span = (hi - lo).max(1) as f64;
@@ -398,7 +402,7 @@ impl Controller {
         if !matches!(press, Press::Menu(_) | Press::Effect(..)) {
             self.menu = None;
         }
-        let mut m = manual(fx.store);
+        let m = manual(fx.store);
         match (press, what) {
             (Press::Pick, What::Pick(i)) => self.pick(fx, *i),
             (Press::View, What::Drag(dx, dy)) => self.camera.drag(*dx, *dy),
@@ -412,27 +416,23 @@ impl Controller {
                 }
             }
             (Press::Level, _) => controller::send(Cmd::Recenter),
-            (Press::Mode, What::Pick(i)) => {
-                m.manual = *i == 1;
-                save(m);
-            }
+            (Press::Mode, What::Pick(i)) => save(Edit::Manual(*i == 1)),
             (Press::Swatch(i), _) => {
                 // The wallpaper's colour is read off the theme as it stands.
                 let c = fx.store.theme.theme.colors.get(ColorRole::Primary);
                 let choices: Vec<[u8; 3]> = std::iter::once([byte(c.r), byte(c.g), byte(c.b)]).chain(SWATCHES).collect();
                 if let Some(c) = choices.get(i) {
-                    m.color = *c;
-                    save(m);
+                    save(Edit::Color(*c));
                 }
             }
             (Press::Players, What::Pick(i)) if *i < m.players.len() => {
-                m.players[*i] = !m.players[*i];
-                save(m);
+                let mut lit = m.players;
+                lit[*i] = !lit[*i];
+                save(Edit::Players(lit));
             }
             (Press::Mic, What::Pick(i)) => {
                 if let Some(l) = MicLed::ALL.get(*i) {
-                    m.mic = *l;
-                    save(m);
+                    save(Edit::Mic(*l));
                 }
             }
             (Press::Brightness | Press::Guide | Press::Rumble(_) | Press::Param(..), What::Fraction(f)) => self.slide(fx, press, |_| *f),
@@ -498,7 +498,8 @@ impl Panel for Controller {
             state: live.clone(),
             lightbar: pad.leds.color,
             camera: self.camera,
-            height: sp.control_height * 7.0,
+            height: sp.control_height * 7.5,
+            raster: v.raster,
             on: Press::View.into(),
         });
         out.push(w::panel_text(sp, w::column(sp.xxs, vec![model, w::caption("Drag to orbit, double-click to reset").centred()]).fill()));
@@ -562,10 +563,10 @@ impl Panel for Controller {
     }
 
     fn status(&self) -> serde_json::Value {
-        let (edges, build_us) = last_draw();
+        let (triangles, build_us) = last_draw();
         serde_json::json!({
             "camera": { "yaw": self.camera.yaw, "pitch": self.camera.pitch },
-            "view": { "edges": edges, "buildUs": build_us },
+            "view": { "triangles": triangles, "buildUs": build_us },
         })
     }
 }

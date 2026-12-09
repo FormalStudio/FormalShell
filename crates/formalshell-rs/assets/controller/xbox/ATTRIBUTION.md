@@ -5,3 +5,5 @@ This work is based on "Xbox Controller" (https://sketchfab.com/3d-models/xbox-co
 Changes: mesh split into one node per physical control with pivots; re-based into the GoldenEye joypad model frame (GjoypadZ) and scaled to its 788-unit width; normal / metallic-roughness / emissive maps dropped; base-colour textures resized to 1024 px and re-encoded as PNG; manufacturer logos removed (button symbols and letters kept); compiled to Sightline's native .slmodel format with a part table.
 
 Sightline-authored replacement parts (first-party work, logos removed): btn_guide (plain btn_guide replacing the original logo-shaped part). Everything else is the third party's work as changed above. Not derived from any GoldenEye data.
+
+Changes for FormalShell (`tools/bake-pad-models.py`, the `.pad` file beside this one): textures and materials dropped for a role per vertex; vertices welded on a grid and the triangles that collapse removed; normals rebuilt from the faces; an ambient occlusion term baked per vertex; triangles no direction can see removed.

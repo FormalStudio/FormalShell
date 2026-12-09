@@ -1,45 +1,69 @@
 #!/usr/bin/env python3
-"""Bakes padscope's DualSense and Xbox glTF models into .pad wireframes.
+"""Bakes padscope's DualSense and Xbox glTF models into .pad meshes.
 
-The shell draws the controller panel on the CPU with no depth buffer, so it
-needs a few thousand line segments rather than a 100k-triangle mesh. Per part
-this keeps the feature edges (creases and open boundaries, as padscope's
-src/model/edges.rs does), chains them into polylines, simplifies each run of
-edges whose face normals agree, and stores every segment with its one or two
-adjacent face normals so the renderer can drop back-facing edges.
+The shell draws the controller panel with a depth-buffered rasterizer of its
+own on the CPU, lit per vertex, so it needs a few tens of thousands of
+triangles with normals rather than the 100k-triangle source. Per part this
+welds the source's vertices on a grid (one output vertex per cell and normal
+direction, so a hard edge stays hard and a smooth face stays smooth), drops
+the triangles that collapse, and stores every vertex with its normal, its
+material role and an ambient occlusion term measured on the whole source
+model.
 
 usage: python3 -I tools/bake-pad-models.py [padscope_assets_dir] [out_dir]
        python3 -I tools/bake-pad-models.py --check <file.pad>
 """
 
 import json
-import math
-import shutil
 import struct
 import sys
 from pathlib import Path
 
 import numpy as np
 
-MAGIC = b"FSPAD\x00\x00\x01"
-WELD = 0.05
+MAGIC = b"FSPAD\x00\x00\x02"
+
+CHANGES = (
+    "Changes for FormalShell (`tools/bake-pad-models.py`, the `.pad` file beside this one): "
+    "textures and materials dropped for a role per vertex; vertices welded on a grid and the "
+    "triangles that collapse removed; normals rebuilt from the faces; an ambient occlusion "
+    "term baked per vertex; triangles no direction can see removed."
+)
+
+# What a vertex is made of, which the view gives a colour.
+SHELL, TRIM, CONTROL, GLOW = 0, 1, 2, 3
 
 MODELS = {
     "dualsense": {
-        "crease_cos": 0.87,
-        # Run splitting: consecutive edges merge only while their face normals
-        # stay within this angle of the run's first edge.
-        "normal_cos": math.cos(math.radians(25)),
-        "dp_tol": 0.8,
-        "min_component": 6.0,
+        # Weld grid in model units (788 across the pad), per part.
+        "cell": {"body": 5.0, "dpad": 7.0, "touchpad": 9.0},
+        "default_cell": 5.0,
+        # glTF material index to role on the body; every other part is a control.
+        "body_roles": {0: SHELL, 1: TRIM, 2: SHELL},
+        "part_roles": {"touchpad": SHELL},
+        # Sightline's own replacement part is wound inside out.
+        "inside_out": ["btn_ps"],
+        # The lightbar runs down both sides of the touchpad: its face past
+        # this share of its half width.
+        "glow": {"touchpad": 0.91},
     },
     "xbox": {
-        "crease_cos": 0.87,
-        "normal_cos": math.cos(math.radians(25)),
-        "dp_tol": 0.8,
-        "min_component": 6.0,
+        "cell": {"body": 4.5, "dpad": 6.0},
+        "default_cell": 5.0,
+        "body_roles": {0: SHELL},
+        "part_roles": {},
+        "inside_out": ["btn_guide"],
+        "glow": {},
     },
 }
+
+# Points nearer than this are one point, and faces further apart than the
+# crease angle keep their own normals.
+WELD = 0.05
+CREASE_COS = np.cos(np.radians(38.0))
+
+AO_DIRECTIONS = 160
+AO_CELL = 4.0
 
 COMPONENT_DTYPE = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 TYPE_WIDTH = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
@@ -59,289 +83,265 @@ def read_accessor(gltf, bin_data, index):
     return out if width > 1 else out[:, 0]
 
 
-def load_parts(gltf_path):
+def load_parts(gltf_path, inside_out=()):
     gltf = json.loads(gltf_path.read_text())
     bin_data = (gltf_path.parent / gltf["buffers"][0]["uri"]).read_bytes()
-    parts = []
+    parts = {}
     for node in gltf["nodes"]:
         if "mesh" not in node:
             continue
-        positions, triangles = [], []
-        offset = 0
+        part = parts.setdefault(node["name"], {
+            "name": node["name"],
+            "pivot": np.array(node.get("translation", [0.0, 0.0, 0.0]), dtype=np.float64),
+            "positions": [], "normals": [], "materials": [], "triangles": [], "count": 0,
+        })
         for prim in gltf["meshes"][node["mesh"]]["primitives"]:
             if prim.get("mode", 4) != 4:
                 raise SystemExit(f"{node['name']}: only triangle lists are supported")
             pos = read_accessor(gltf, bin_data, prim["attributes"]["POSITION"]).astype(np.float64)
+            nrm = read_accessor(gltf, bin_data, prim["attributes"]["NORMAL"]).astype(np.float64)
             if "indices" in prim:
                 idx = read_accessor(gltf, bin_data, prim["indices"]).astype(np.int64)
             else:
                 idx = np.arange(len(pos), dtype=np.int64)
-            positions.append(pos)
-            triangles.append(idx.reshape(-1, 3) + offset)
-            offset += len(pos)
-        parts.append({
-            "name": node["name"],
-            "pivot": np.array(node.get("translation", [0.0, 0.0, 0.0]), dtype=np.float64),
-            "positions": np.concatenate(positions),
-            "triangles": np.concatenate(triangles),
-        })
-    return parts
-
-
-def feature_edges(positions, triangles, crease_cos):
-    """Port of padscope feature_edges: returns welded points and kept edges as (u, v, n1, n2 or None)."""
-    keys = np.round(positions / WELD).astype(np.int64)
-    _, first, inverse = np.unique(keys, axis=0, return_index=True, return_inverse=True)
-    weld = first[inverse.reshape(-1)]
-
-    pa, pb, pc = (positions[triangles[:, i]] for i in range(3))
-    cross = np.cross(pb - pa, pc - pa)
-    len2 = np.einsum("ij,ij->i", cross, cross)
-    good = len2 >= 1e-12
-    tris = triangles[good]
-    normals = cross[good] / np.sqrt(len2[good])[:, None]
-
-    wt = weld[tris]
-    u = np.concatenate([wt[:, 0], wt[:, 1], wt[:, 2]])
-    v = np.concatenate([wt[:, 1], wt[:, 2], wt[:, 0]])
-    face = np.tile(np.arange(len(tris)), 3)
-    # Padscope visits a triangle's three edges before the next triangle, so
-    # "first face" means lowest triangle index.
-    order_in_tri = np.repeat(np.arange(3), len(tris))
-    seq = face * 3 + order_in_tri
-    keep = u != v
-    u, v, face, seq = u[keep], v[keep], face[keep], seq[keep]
-    lo, hi = np.minimum(u, v), np.maximum(u, v)
-    order = np.lexsort((seq, hi, lo))
-    lo, hi, face = lo[order], hi[order], face[order]
-    starts = np.flatnonzero(np.r_[True, (lo[1:] != lo[:-1]) | (hi[1:] != hi[:-1])])
-    counts = np.diff(np.r_[starts, len(lo)])
-
-    n1 = normals[face[starts]]
-    has_second = counts >= 2
-    n2 = np.zeros_like(n1)
-    n2[has_second] = normals[face[starts[has_second] + 1]]
-    dots = np.einsum("ij,ij->i", n1, n2)
-    kept = ~has_second | (dots < crease_cos)
-
-    edges = []
-    for i in np.flatnonzero(kept):
-        edges.append((int(lo[starts[i]]), int(hi[starts[i]]), n1[i], n2[i] if has_second[i] else None))
-    return edges
-
-
-def normals_agree(a, b, cos):
-    if (a[3] is None) != (b[3] is None):
-        return False
-    if a[3] is None:
-        return float(a[2] @ b[2]) > cos
-    straight = min(float(a[2] @ b[2]), float(a[3] @ b[3]))
-    swapped = min(float(a[2] @ b[3]), float(a[3] @ b[2]))
-    return max(straight, swapped) > cos
-
-
-def drop_small_components(positions, edges, min_length):
-    parent = {}
-
-    def find(x):
-        while parent.setdefault(x, x) != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    for u, v, _, _ in edges:
-        parent[find(u)] = find(v)
-    length = {}
-    for u, v, _, _ in edges:
-        root = find(u)
-        length[root] = length.get(root, 0.0) + float(np.linalg.norm(positions[u] - positions[v]))
-    return [e for e in edges if length[find(e[0])] >= min_length]
-
-
-def chains(edges):
-    """Splits the edge graph into polylines broken at every vertex whose degree is not 2.
-
-    Each chain is (vertices, edge indices) with len(vertices) == len(edges) + 1.
-    """
-    adjacency = {}
-    for i, (u, v, _, _) in enumerate(edges):
-        adjacency.setdefault(u, []).append(i)
-        adjacency.setdefault(v, []).append(i)
-    used = [False] * len(edges)
-
-    def walk(start, first_edge):
-        verts, path = [start], []
-        at, edge = start, first_edge
-        while True:
-            used[edge] = True
-            path.append(edge)
-            u, v = edges[edge][0], edges[edge][1]
-            at = v if u == at else u
-            verts.append(at)
-            if len(adjacency[at]) != 2:
-                break
-            nxt = [e for e in adjacency[at] if not used[e]]
-            if not nxt:
-                break
-            edge = nxt[0]
-        return verts, path
-
+            part["positions"].append(pos)
+            part["normals"].append(nrm)
+            part["materials"].append(np.full(len(pos), prim.get("material", 0), dtype=np.int64))
+            part["triangles"].append(idx.reshape(-1, 3) + part["count"])
+            part["count"] += len(pos)
     out = []
-    for vertex, incident in adjacency.items():
-        if len(incident) == 2:
-            continue
-        for e in incident:
-            if not used[e]:
-                out.append(walk(vertex, e))
-    for e in range(len(edges)):
-        if not used[e]:
-            out.append(walk(edges[e][0], e))
+    for part in parts.values():
+        for key in ("positions", "normals", "materials", "triangles"):
+            part[key] = np.concatenate(part[key])
+        if part["name"] in inside_out:
+            part["triangles"] = part["triangles"][:, [0, 2, 1]]
+        smooth(part)
+        out.append(part)
     return out
 
 
-def douglas_peucker(points, tol):
-    keep = np.zeros(len(points), dtype=bool)
-    keep[0] = keep[-1] = True
-    stack = [(0, len(points) - 1)]
-    while stack:
-        i, j = stack.pop()
-        if j <= i + 1:
-            continue
-        a, b = points[i], points[j]
-        mid = points[i + 1:j]
-        ab = b - a
-        ab2 = float(ab @ ab)
-        if ab2 < 1e-12:
-            dist = np.linalg.norm(mid - a, axis=1)
-        else:
-            t = np.clip((mid - a) @ ab / ab2, 0.0, 1.0)
-            dist = np.linalg.norm(mid - (a + t[:, None] * ab), axis=1)
-        k = int(np.argmax(dist))
-        if dist[k] > tol:
-            k += i + 1
-            keep[k] = True
-            stack.append((i, k))
-            stack.append((k, j))
-    return np.flatnonzero(keep)
+def smooth(part):
+    """Gives every triangle corner a vertex of its own with a normal made from the geometry.
+
+    The glTFs' normals were not carried through the re-basing of the meshes
+    and point wherever. The winding is sound, so a corner takes the
+    area-weighted mean of the faces round its point that lie within
+    CREASE_COS of its own face: a rounded face shades smooth and a crease
+    stays a crease.
+    """
+    triangles = part["triangles"]
+    corners = part["positions"][triangles]
+    face = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    unit = face / np.maximum(np.linalg.norm(face, axis=1), 1e-12)[:, None]
+    points = corners.reshape(-1, 3)
+    corner_face = np.repeat(np.arange(len(triangles)), 3)
+    _, point_id = np.unique(np.round(points / WELD).astype(np.int64), axis=0, return_inverse=True)
+    point_id = point_id.reshape(-1)
+    order = np.argsort(point_id, kind="stable")
+    sorted_id, sorted_face = point_id[order], corner_face[order]
+    total = np.zeros((len(points), 3))
+    for shift in range(int(np.bincount(point_id).max())):
+        other_id, other_face = np.roll(sorted_id, -shift), np.roll(sorted_face, -shift)
+        near = (other_id == sorted_id) & (np.einsum("ij,ij->i", unit[sorted_face], unit[other_face]) > CREASE_COS)
+        # Each pair of corners at a point meets once per order.
+        np.add.at(total, order[near], face[other_face[near]])
+        if shift:
+            np.add.at(total, np.roll(order, -shift)[near], face[sorted_face[near]])
+    part["positions"] = points
+    part["normals"] = total / np.maximum(np.linalg.norm(total, axis=1), 1e-12)[:, None]
+    part["materials"] = part["materials"][triangles].reshape(-1)
+    part["triangles"] = np.arange(len(points)).reshape(-1, 3)
 
 
-def simplify(positions, edges, normal_cos, dp_tol):
-    """Returns segments as (u, v, n1, n2 or None) on welded vertex ids."""
-    segments = []
-    for verts, path in chains(edges):
-        runs, start = [], 0
-        for k in range(1, len(path)):
-            if not normals_agree(edges[path[start]], edges[path[k]], normal_cos):
-                runs.append((start, k))
-                start = k
-        runs.append((start, len(path)))
-        for r0, r1 in runs:
-            run_verts = verts[r0:r1 + 1]
-            run_edges = path[r0:r1]
-            pts = positions[run_verts]
-            lengths = np.linalg.norm(pts[1:] - pts[:-1], axis=1)
-            kept = douglas_peucker(pts, dp_tol)
-            for a, b in zip(kept[:-1], kept[1:]):
-                longest = run_edges[a + int(np.argmax(lengths[a:b]))]
-                u, v = run_verts[a], run_verts[b]
-                if u != v:
-                    segments.append((u, v, edges[longest][2], edges[longest][3]))
-    return segments
+def sphere_directions(count):
+    i = np.arange(count) + 0.5
+    y = 1.0 - 2.0 * i / count
+    r = np.sqrt(1.0 - y * y)
+    phi = i * np.pi * (3.0 - np.sqrt(5.0))
+    return np.stack([np.cos(phi) * r, y, np.sin(phi) * r], axis=1)
 
 
-def quantize_normal(n):
-    if n is None:
-        return (0, 0, 0)
-    return tuple(int(max(-127, min(127, round(c * 127)))) for c in n)
+def surface_samples(positions, triangles, spacing, rng):
+    """Points over every triangle no further apart than about `spacing`."""
+    a, b, c = (positions[triangles[:, i]] for i in range(3))
+    area = 0.5 * np.linalg.norm(np.cross(b - a, c - a), axis=1)
+    count = np.maximum(1, np.ceil(area / (0.35 * spacing * spacing)).astype(np.int64))
+    which = np.repeat(np.arange(len(triangles)), count)
+    u, v = rng.random(len(which)), rng.random(len(which))
+    flip = u + v > 1.0
+    u[flip], v[flip] = 1.0 - u[flip], 1.0 - v[flip]
+    inside = a[which] + (b[which] - a[which]) * u[:, None] + (c[which] - a[which]) * v[:, None]
+    return np.concatenate([inside, positions])
+
+
+def ambient_occlusion(parts):
+    """Per source vertex, the cosine-weighted share of the sky it sees past the whole model.
+
+    A depth map per direction, splatted from points sampled over every
+    triangle, stands in for the rays.
+    """
+    rng = np.random.default_rng(7)
+    cloud = np.concatenate([surface_samples(p["positions"] + p["pivot"], p["triangles"], AO_CELL, rng) for p in parts])
+    points = np.concatenate([p["positions"] + p["pivot"] for p in parts])
+    normals = np.concatenate([p["normals"] for p in parts])
+    seen = np.zeros(len(points))
+    weight = np.zeros(len(points))
+    for d in sphere_directions(AO_DIRECTIONS):
+        helper = np.array([1.0, 0.0, 0.0]) if abs(d[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+        u = np.cross(d, helper)
+        u /= np.linalg.norm(u)
+        v = np.cross(d, u)
+        ca, cb, cd = cloud @ u, cloud @ v, cloud @ d
+        lo_a, lo_b = ca.min() - AO_CELL, cb.min() - AO_CELL
+        width = int((ca.max() - lo_a) / AO_CELL) + 3
+        height = int((cb.max() - lo_b) / AO_CELL) + 3
+        depth = np.full(width * height, -np.inf)
+        np.maximum.at(depth, ((cb - lo_b) / AO_CELL).astype(np.int64) * width + ((ca - lo_a) / AO_CELL).astype(np.int64), cd)
+        cos = normals @ d
+        facing = cos > 0.05
+        pa, pb, pd = points[facing] @ u, points[facing] @ v, points[facing] @ d
+        c = cos[facing]
+        # A face leaning away from the direction spans more depth inside one cell.
+        bias = AO_CELL * (1.0 + 1.5 * np.sqrt(1.0 - c * c) / np.maximum(c, 0.12))
+        front = depth[((pb - lo_b) / AO_CELL).astype(np.int64) * width + ((pa - lo_a) / AO_CELL).astype(np.int64)]
+        seen[facing] += c * (pd >= front - bias)
+        weight[facing] += c
+    ao = seen / np.maximum(weight, 1e-9)
+    out, at = [], 0
+    for p in parts:
+        out.append(ao[at:at + len(p["positions"])])
+        at += len(p["positions"])
+    return out
+
+
+def roles(part, params):
+    name = part["name"]
+    if name == "body":
+        table = params["body_roles"]
+        role = np.array([table[int(m)] for m in part["materials"]], dtype=np.int64)
+    else:
+        role = np.full(len(part["positions"]), params["part_roles"].get(name, CONTROL), dtype=np.int64)
+    if name in params["glow"]:
+        x = part["positions"][:, 0]
+        half = max(abs(x.min()), abs(x.max()))
+        side = np.abs(x) > half * params["glow"][name]
+        role[side] = GLOW
+    return role
+
+
+def weld(part, role, ao, cell):
+    """Vertex clustering: one vertex per grid cell, source material, normal direction and role.
+
+    A cell's vertices of one material share a position, their mean, so a
+    crease stays closed, and two skins a hair apart (the front shell over the
+    back one at the grips) each keep to their own side.
+    """
+    positions, normals = part["positions"], part["normals"]
+    grid = np.floor(positions / cell).astype(np.int64)
+    _, cell_id = np.unique(np.column_stack([grid, part["materials"]]), axis=0, return_inverse=True)
+    cell_id = cell_id.reshape(-1)
+    cells = cell_id.max() + 1
+    centre = np.zeros((cells, 3))
+    np.add.at(centre, cell_id, positions)
+    centre /= np.bincount(cell_id, minlength=cells)[:, None]
+
+    bucket = np.round(normals * 1.5).astype(np.int64)
+    key = np.column_stack([cell_id, bucket, role])
+    _, first, vertex_id = np.unique(key, axis=0, return_index=True, return_inverse=True)
+    vertex_id = vertex_id.reshape(-1)
+    count = len(first)
+    normal = np.zeros((count, 3))
+    np.add.at(normal, vertex_id, normals)
+    normal /= np.maximum(np.linalg.norm(normal, axis=1), 1e-9)[:, None]
+    shade = np.zeros(count)
+    np.add.at(shade, vertex_id, ao)
+    shade /= np.bincount(vertex_id, minlength=count)
+
+    tri_cells = cell_id[part["triangles"]]
+    alive = (tri_cells[:, 0] != tri_cells[:, 1]) & (tri_cells[:, 1] != tri_cells[:, 2]) & (tri_cells[:, 0] != tri_cells[:, 2])
+    if part["name"] == "body":
+        # What no direction sees past the body itself never shows: the shell's inside.
+        alive &= (ao[part["triangles"]] > 0.004).any(axis=1)
+    triangles = vertex_id[part["triangles"][alive]]
+    # The same three vertices once, whatever corner a copy starts on.
+    turn = np.argmin(triangles, axis=1)
+    rolled = np.stack([np.take_along_axis(triangles, ((turn + k) % 3)[:, None], axis=1)[:, 0] for k in range(3)], axis=1)
+    triangles = np.unique(rolled, axis=0)
+
+    used = np.unique(triangles)
+    remap = np.full(count, -1, dtype=np.int64)
+    remap[used] = np.arange(len(used))
+    return {
+        "positions": centre[cell_id[first]][used],
+        "normals": normal[used],
+        "roles": role[first][used],
+        "ao": shade[used],
+        "triangles": remap[triangles],
+    }
 
 
 def bake(gltf_path, out_path, params):
-    parts = load_parts(gltf_path)
+    parts = load_parts(gltf_path, params["inside_out"])
+    occlusion = ambient_occlusion(parts)
     radius = 0.0
     blob = bytearray(MAGIC)
     blob += struct.pack("<H", len(parts))
     radius_at = len(blob)
     blob += struct.pack("<f", 0.0)
-    total = 0
-    for part in parts:
-        positions, pivot = part["positions"], part["pivot"]
-        radius = max(radius, float(np.linalg.norm(positions + pivot, axis=1).max()))
+    total = [0, 0]
+    for part, ao in zip(parts, occlusion):
+        pivot = part["pivot"]
+        radius = max(radius, float(np.linalg.norm(part["positions"] + pivot, axis=1).max()))
+        mesh = weld(part, roles(part, params), ao, params["cell"].get(part["name"], params["default_cell"]))
+        positions = mesh["positions"]
+        if len(positions) >= 65536:
+            raise SystemExit(f"{part['name']}: {len(positions)} vertices do not fit u16 indices")
         lo, hi = positions.min(axis=0), positions.max(axis=0)
-        edges = feature_edges(positions, part["triangles"], params["crease_cos"])
-        edges = drop_small_components(positions, edges, params["min_component"])
-        segments = simplify(positions, edges, params["normal_cos"], params["dp_tol"])
-
-        remap, points = {}, []
-        for u, v, _, _ in segments:
-            for w in (u, v):
-                if w not in remap:
-                    remap[w] = len(points)
-                    points.append(positions[w])
-        if len(points) >= 65536:
-            raise SystemExit(f"{part['name']}: {len(points)} points do not fit u16 indices")
-        extent = hi - lo
+        extent = np.where(hi - lo == 0, 1.0, hi - lo)
         name = part["name"].encode("ascii")
         blob += struct.pack("<B", len(name)) + name
         blob += struct.pack("<3f", *pivot) + struct.pack("<3f", *lo) + struct.pack("<3f", *hi)
-        blob += struct.pack("<I", len(points))
-        for p in points:
-            q = [0 if extent[i] == 0 else int(round((p[i] - lo[i]) / extent[i] * 65534)) - 32767 for i in range(3)]
-            blob += struct.pack("<3h", *q)
-        blob += struct.pack("<I", len(segments))
-        for u, v, n1, n2 in segments:
-            blob += struct.pack("<HH3b3b", remap[u], remap[v], *quantize_normal(n1), *quantize_normal(n2))
-        total += len(segments)
-        print(f"  {part['name']:<12} edges {len(edges):6}  segments {len(segments):5}  points {len(points):5}")
+        blob += struct.pack("<I", len(positions))
+        q = (np.round((positions - lo) / extent * 65534) - 32767).astype("<i2")
+        n = np.clip(np.round(mesh["normals"] * 127), -127, 127).astype("i1")
+        shade = np.clip(np.round(mesh["ao"] * 255), 0, 255).astype("u1")
+        vertices = np.zeros(len(positions), dtype=np.dtype([("p", "<i2", 3), ("n", "i1", 3), ("role", "u1"), ("ao", "u1")]))
+        vertices["p"], vertices["n"], vertices["role"], vertices["ao"] = q, n, mesh["roles"], shade
+        blob += vertices.tobytes()
+        blob += struct.pack("<I", len(mesh["triangles"]))
+        blob += mesh["triangles"].astype("<u2").tobytes()
+        total[0] += len(positions)
+        total[1] += len(mesh["triangles"])
+        print(f"  {part['name']:<12} source {len(part['triangles']):6}  triangles {len(mesh['triangles']):6}  vertices {len(positions):6}")
     struct.pack_into("<f", blob, radius_at, radius)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(bytes(blob))
-    print(f"  total segments {total}, radius {radius:.1f}, {len(blob)} bytes -> {out_path}")
-
-
-def decode(data):
-    if data[:8] != MAGIC:
-        raise ValueError("bad magic")
-    at = 8
-    (part_count,) = struct.unpack_from("<H", data, at)
-    (radius,) = struct.unpack_from("<f", data, at + 2)
-    at += 6
-    parts = []
-    for _ in range(part_count):
-        name_len = data[at]
-        name = data[at + 1:at + 1 + name_len].decode("ascii")
-        at += 1 + name_len
-        pivot = struct.unpack_from("<3f", data, at)
-        lo = struct.unpack_from("<3f", data, at + 12)
-        hi = struct.unpack_from("<3f", data, at + 24)
-        (point_count,) = struct.unpack_from("<I", data, at + 36)
-        at += 40
-        q = np.frombuffer(data, dtype="<i2", count=point_count * 3, offset=at).reshape(-1, 3).astype(np.float64)
-        at += point_count * 6
-        lo_a, hi_a = np.array(lo), np.array(hi)
-        points = lo_a + (q + 32767) / 65534 * (hi_a - lo_a)
-        (segment_count,) = struct.unpack_from("<I", data, at)
-        at += 4
-        seg = np.frombuffer(data, dtype=np.dtype([("a", "<u2"), ("b", "<u2"), ("n1", "i1", 3), ("n2", "i1", 3)]),
-                            count=segment_count, offset=at)
-        at += segment_count * 10
-        parts.append({"name": name, "pivot": np.array(pivot), "min": lo_a, "max": hi_a, "points": points, "segments": seg})
-    if at != len(data):
-        raise ValueError(f"{len(data) - at} trailing bytes")
-    return radius, parts
+    print(f"  total {total[1]} triangles, {total[0]} vertices, radius {radius:.1f}, {len(blob)} bytes -> {out_path}")
 
 
 def check(path):
-    radius, parts = decode(Path(path).read_bytes())
-    print(f"{path}: radius {radius:.1f}, {len(parts)} parts")
+    data = Path(path).read_bytes()
+    if data[:8] != MAGIC:
+        raise SystemExit(f"{path}: bad magic")
+    part_count, radius = struct.unpack_from("<Hf", data, 8)
+    at = 14
+    print(f"{path}: radius {radius:.1f}, {part_count} parts")
     total = 0
-    for part in parts:
-        n = len(part["points"])
-        seg = part["segments"]
-        assert (seg["a"] < n).all() and (seg["b"] < n).all(), f"{part['name']}: index out of range"
-        assert (seg["a"] != seg["b"]).all(), f"{part['name']}: zero-length segment"
-        total += len(seg)
-        print(f"  {part['name']:<12} points {n:5}  segments {len(seg):5}")
-    print(f"  total segments {total}")
+    for _ in range(part_count):
+        name_len = data[at]
+        name = data[at + 1:at + 1 + name_len].decode("ascii")
+        at += 1 + name_len + 36
+        (vertices,) = struct.unpack_from("<I", data, at)
+        at += 4 + vertices * 11
+        (triangles,) = struct.unpack_from("<I", data, at)
+        at += 4
+        index = np.frombuffer(data, dtype="<u2", count=triangles * 3, offset=at)
+        at += triangles * 6
+        assert (index < vertices).all(), f"{name}: index out of range"
+        total += triangles
+        print(f"  {name:<12} vertices {vertices:6}  triangles {triangles:6}")
+    assert at == len(data), f"{len(data) - at} trailing bytes"
+    print(f"  total triangles {total}")
 
 
 def main(argv):
@@ -355,7 +355,8 @@ def main(argv):
     for model, params in MODELS.items():
         print(model)
         bake(assets / model / f"{model}.gltf", out / model / f"{model}.pad", params)
-        shutil.copyfile(assets / model / "ATTRIBUTION.md", out / model / "ATTRIBUTION.md")
+        credit = (assets / model / "ATTRIBUTION.md").read_text().rstrip("\n")
+        (out / model / "ATTRIBUTION.md").write_text(f"{credit}\n\n{CHANGES}\n")
 
 
 if __name__ == "__main__":
