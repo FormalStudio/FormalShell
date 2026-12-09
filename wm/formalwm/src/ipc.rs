@@ -137,6 +137,18 @@ pub fn serve() -> Option<IpcServer> {
             let id = engine.resolve(&request.id)?;
             let rect = Box2::new(request.x, request.y, request.width, request.height);
             let rect = engine.pip_put(&id, rect);
+            // A float whose middle lands on another output goes to the
+            // workspace it shows, as a drop there does.
+            let there = engine.output_at((rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+            if engine.model.window(&id).is_some_and(|w| w.floating && !w.pip)
+                && there.is_some()
+                && there != engine.model.output_of(&id)
+                && let Some(workspace) = there
+                    .and_then(|output| engine.model.active_workspace(&output))
+                    .map(|ws| ws.id.clone())
+            {
+                engine.model.move_to_workspace(&id, &workspace, false);
+            }
             Ok(engine.model.place(&id, rect))
         },
     );

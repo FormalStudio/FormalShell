@@ -40,6 +40,7 @@ env -u WAYLAND_DISPLAY -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE -u SHOJIWM_SOCK
   XDG_RUNTIME_DIR="$rt" XDG_CONFIG_HOME="$out/config" XDG_STATE_HOME="$out/state" XDG_CACHE_HOME="$out/cache" \
   DBUS_SESSION_BUS_ADDRESS="unix:path=$rt/bus" \
   SHOJI_LOG_DIR="$out/log" SHOJI_LOG_ROTATE=off SHOJI_LOG_RATE_LIMIT=0 SHOJI_DIRECT_SCANOUT_DEBUG=1 \
+  FORMALWM_FRAMES="$out/frames.jsonl" \
   bash -c 'dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --nofork --nopidfile >/dev/null 2>&1 & exec "$@"' -- "$wm_bin" --tty \
   > "$out/stdout.log" 2>&1 &
 wm=$!
@@ -116,6 +117,19 @@ pointer_to() {
   done
   echo "  the pointer did not reach $1: $(ipc cursor.pos 2>/dev/null)"
 }
+# The HDR_OUTPUT_METADATA blob on the HDR screen's connector, as the driver
+# holds it, in hex.
+connector_metadata() {
+  local driver
+  for driver in i915 nvidia-drm amdgpu; do
+    modetest -M "$driver" -c 2>/dev/null
+  done | awk -v c="$hdr_screen" '
+    /^[0-9]+\t[0-9]+\t(connected|disconnected)/ { on = ($4 == c) }
+    on && /HDR_OUTPUT_METADATA/ { grab = 1; next }
+    grab && /value:/ { taking = 1; next }
+    taking && /^\t+[0-9a-f]+$/ { gsub(/\t/, ""); printf "%s", $0; next }
+    taking { print ""; grab = 0; taking = 0 }'
+}
 have_probe() { [ -x "$probe" ] || { echo "SKIP $1: no frameprobe"; return 1; }; }
 sleep 5
 
@@ -136,10 +150,19 @@ screen=$(candidate_output)
 echo "the game is on ${screen:-no output}"
 expect "a fullscreen Vulkan game is on the primary plane" "$(on "$screen" '.scanout == "primary"')"
 grim -o "$screen" "$out/game.png" 2>/dev/null
+# Screencopy frames back to back through the switch to composition and back,
+# for wm/target to read: none may lose the game's corner quads.
+mkdir -p "$out/switch"
+( for i in $(seq -w 1 60); do grim -s 0.25 -o "$screen" "$out/switch/$i-$(date +%s%N | cut -c7-16).png" 2>/dev/null; done ) &
+burst=$!
+sleep 0.3
 notify-send -u critical -a scanouttest "over the game" "a toast" 2>/dev/null
 expect "a toast over it composites" "$(on "$screen" '.scanout == "layerSurface"')"
+sleep 0.5
 "$fs_bin" ipc call notifications dismissAll >/dev/null 2>&1
 expect "the toast gone, it is back on the plane" "$(on "$screen" '.scanout == "primary"')"
+wait "$burst"
+echo "  screencopy frames through the switch: $(ls "$out/switch" | wc -l)"
 if have_probe "a floating window"; then
   # formalwm keeps a fullscreen window above floating ones, so a new
   # floating window stays under the game and the plane is kept.
@@ -148,9 +171,58 @@ if have_probe "a floating window"; then
   expect "a floating window opened beside it stays under it" "$(on "$screen" '.scanout == "primary"')" 30
   echo "  the floater's frames: $(grep '"t"' "$out/floater.out" | tail -1)"
   sleep 3
+  # A picture in picture is the one window drawn over a fullscreen one.
+  spawn "$probe --floating 480x270 --title 'Picture in picture' --app-id pip --seconds 4 > $out/pip.out 2>&1"
+  expect "a picture in picture over it takes it off the plane" "$(on "$screen" '.scanout == "floatingWindow"')" 30
+  expect "and it is back once the picture closes" "$(on "$screen" '.scanout == "primary"')" 80
 fi
 pkill -u "$(id -u)" -f testgame.py
 expect "no game, no candidate" "$(on "$screen" '.scanout == "noCandidate" and .tearing == "noCandidate"')"
+
+mark "a tape scroll comes to rest"
+# The engine's frames since line $1 of its frame trace: how many, and how
+# many of them still moved a scroll window.
+frames_since() {
+  tail -n +"$(( $1 + 1 ))" "$out/frames.jsonl" | jq -s -r '
+    [.[] | [.windows[] | select(.app // "" | startswith("scroll-")) | .x]] as $xs
+    | "\(length) frames, the last move at frame \([range(1; ($xs | length))] | map(select($xs[.] != $xs[. - 1])) | last // 0)"'
+}
+for app in scroll-a scroll-b scroll-c scroll-d scroll-e; do spawn "foot -a $app"; sleep 0.7; done
+sleep 2
+id_of() { ipc state.get | jq -r --arg a "$1" '.windows[] | select(.appId == $a) | .id'; }
+at=$(wc -l < "$out/frames.jsonl"); ipc window.focus "$(jq -nc --arg id "$(id_of scroll-a)" '{id: $id}')" >/dev/null; sleep 1.5
+echo "  a scroll to rest, 1.5 s: $(frames_since "$at")"
+at=$(wc -l < "$out/frames.jsonl"); sleep 2
+echo "  the 2 s after: $(frames_since "$at")"
+for app in scroll-a scroll-b scroll-c scroll-d scroll-e; do ipc window.close "$(jq -nc --arg id "$(id_of "$app")" '{id: $id}')" >/dev/null; done
+
+if have_probe "pacing across outputs"; then
+  mark "pacing across outputs"
+  # The slowest output and one beside it, and a rect across their seam.
+  # The slowest output and one beside it: a rect across their seam, and one
+  # wholly on the slow one, both below the lower of their tops.
+  read -r slow fast seam slow_x y < <(ipc outputs.get | jq -r '
+    [.[] | select(.enabled) | . + {w: (.width / .scale), h: (.height / .scale)}] as $o
+    | ($o | min_by(.refresh)) as $s
+    | [$o[] | select(.name != $s.name and (.x == $s.x + $s.w or .x + .w == $s.x))][0] as $f
+    | if $f == null then "\($s.name)" else
+        (if $f.x > $s.x then $f.x else $s.x end) as $seam
+        | "\($s.name) \($f.name) \($seam) \(if $f.x > $s.x then $seam - 700 else $seam + 200 end) \([$s.y, $f.y] | max + 200)"
+      end')
+  # The callbacks of the last whole second.
+  probe_rate() { grep '"t"' "$1" | tail -2 | head -1 | jq -c '{callbacks, presented, discarded}'; }
+  place() { ipc window.place "$(jq -nc --arg id "$(id_of "$1")" --argjson x "$2" --argjson y "$3" '{id: $id, x: $x, y: $y, width: 480, height: 320}')" >/dev/null; }
+  if [ -n "${fast:-}" ]; then
+    spawn "$probe --floating 480x320 --app-id seam --seconds 5 > $out/seam.out 2>&1"; sleep 1
+    place seam "$((seam - 240))" "$y"; sleep 4.5
+    echo "  across $slow and $fast: $(probe_rate "$out/seam.out")"
+    spawn "$probe --floating 480x320 --app-id slow --seconds 5 > $out/slow.out 2>&1"; sleep 1
+    place slow "$slow_x" "$y"; sleep 4.5
+    echo "  on $slow alone: $(probe_rate "$out/slow.out")"
+  else
+    echo "SKIP pacing across outputs: no output beside the slowest"
+  fi
+fi
 
 if have_probe "tearing"; then
   mark "tearing"
@@ -220,24 +292,43 @@ if have_probe "auto HDR"; then
   hdr_lines
   if hdr_lines | grep -q 'hdr_content=true'; then echo "PASS scRGB switches the output"; else echo "FAIL no switch for scRGB"; fails=$((fails + 1)); fi
   # HDR10 here shows SDR in the panel's own gamut (formalwm leaves sdrGamut
-  # at native), and the encode applies that stretch to tagged content too, so
-  # passing a BT.2020 PQ buffer through would change its colours: the frame is
-  # re-encoded and reads colorTransform.
+  # at native); content past SDR white keeps its own primaries, so a BT.2020
+  # PQ buffer at the output's levels needs no conversion. This one is shm, so
+  # it is composited all the same, for its format.
   mark "PQ at the output's own levels (MaxCLL 400)"
   spawn "$probe --output $hdr_screen --pq 400 --hide-cursor --seconds 8 > $out/pq-400.out 2>&1"
   sleep 4
-  expect "with SDR in the panel's gamut, PQ content is still re-encoded" "$(on "$hdr_screen" '.scanout == "colorTransform"')" 30
+  expect "PQ content at the output's levels needs no conversion" "$(on "$hdr_screen" '.scanout == "formatRefused"')" 30
   hdr_lines
   sleep 5
+  # mpv's swapchain: dmabufs tagged BT.2020 PQ with the peak it tone maps
+  # to as MaxCLL, under the display's, so they are the output's own signal.
   mark "mpv, PQ BT.2020"
   spawn "mpv --no-config --msg-level=all=warn --vo=gpu-next --gpu-api=vulkan --target-colorspace-hint=yes \
-    --target-trc=pq --target-prim=bt.2020 --fs --fs-screen-name=$hdr_screen --length=8 --no-audio \
+    --target-trc=pq --target-prim=bt.2020 --target-peak=400 --hdr-compute-peak=no --fs --fs-screen-name=$hdr_screen \
+    --length=12 --no-audio --cursor-autohide=always \
     --vf=format=fmt=p010:gamma=pq:primaries=bt.2020 \
     av://lavfi:testsrc2=size=1920x1080:rate=60 > $out/mpv.out 2>&1"
-  trace 9
+  trace 5
+  expect "mpv's PQ dmabufs go on the primary plane" "$(on "$hdr_screen" '.scanout == "primary"')" 40
+  connector_metadata > "$out/hdr-metadata-plane.txt"
+  grim -o "$hdr_screen" "$out/mpv-plane.png" 2>/dev/null
+  notify-send -u critical -a scanouttest "over the video" "a toast" 2>/dev/null
+  expect "a toast over it composites" "$(on "$hdr_screen" '.scanout == "layerSurface"')"
+  connector_metadata > "$out/hdr-metadata-composited.txt"
+  grim -o "$hdr_screen" "$out/mpv-composited.png" 2>/dev/null
+  "$fs_bin" ipc call notifications dismissAll >/dev/null 2>&1
+  expect "the toast gone, it is back on the plane" "$(on "$hdr_screen" '.scanout == "primary"')"
+  if cmp -s "$out/hdr-metadata-plane.txt" "$out/hdr-metadata-composited.txt" && [ -s "$out/hdr-metadata-plane.txt" ]; then
+    echo "PASS the connector's HDR metadata is the same on the plane and composited: $(cat "$out/hdr-metadata-plane.txt")"
+  else
+    echo "FAIL the HDR metadata differs:"; cat "$out/hdr-metadata-plane.txt" "$out/hdr-metadata-composited.txt"; fails=$((fails + 1))
+  fi
+  sleep 4
   hdr_lines
   switches=$(hdr_lines | grep -c 'mode=Hdr10')
   if [ "$switches" = 1 ]; then echo "PASS mpv switched the output to HDR10 once"; else echo "FAIL mpv switched it $switches times"; fails=$((fails + 1)); fi
+  since | grep -o 'fullscreen fast path rejected.*' | sort -u | cut -c1-400 | head -5
   echo "mpv said:"; head -20 "$out/mpv.out"
 fi
 

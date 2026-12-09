@@ -35,7 +35,7 @@ cargo "$@" || status=$?
 bin=/tmp/fwm-bin-$name
 if [ "$status" = 0 ] && [ -d target/release-fast ]; then
   mkdir -p "$bin" && chmod 755 "$bin"
-  for f in formalwm fwm-hand fwm-layer fwm-drag; do
+  for f in formalwm fwm-hand fwm-layer fwm-drag fwm-frameprobe; do
     [ -x "target/release-fast/$f" ] && install -m 755 "target/release-fast/$f" "$bin/$f"
   done
   ls -la "$bin"

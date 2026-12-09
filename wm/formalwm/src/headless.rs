@@ -1056,6 +1056,56 @@ fn scroll(workspace: &'static str) -> (f64, f64) {
 }
 
 #[test]
+fn a_float_placed_across_a_seam_enters_both_outputs() {
+    use crate::windows::OUTPUTS;
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut session = Session::new(
+        "seam",
+        HOST,
+        &[test_display("TEST-1"), test_display("TEST-2")],
+    );
+    session.pointer_to(100.0, 100.0);
+    let surface = session.open("seam");
+    session.draw(&surface, 480, 320);
+    session.caught_up();
+    let id = id_of_app("seam");
+    let float = id.clone();
+    session.turn(move |engine| {
+        engine.model.set_floating(&float, Some(true));
+        engine.commit();
+        Ok(())
+    });
+    session.caught_up();
+    let outputs = |id: &str| {
+        let id = id.to_string();
+        ask(move |engine| {
+            let win = engine.windows.get(&id).ok_or("not a window")?;
+            Ok(win.handle.state(&OUTPUTS).get_untracked())
+        })
+        .unwrap()
+    };
+    let mut socket = session.socket();
+    let public = ask(|engine| Ok(engine.public(&id))).unwrap();
+    // Its middle past the seam: it goes to TEST-2 and still enters TEST-1.
+    let request = json!({ "id": public, "x": WIDTH - 200.0, "y": 100, "width": 480, "height": 320 });
+    session.call(&mut socket, proto::method::WINDOW_PLACE, request);
+    session.caught_up();
+    assert_eq!(look(&id).output, "TEST-2");
+    assert_eq!(
+        outputs(&id),
+        Some(vec!["TEST-2".to_string(), "TEST-1".to_string()])
+    );
+    // Wholly on TEST-1 again: that one alone.
+    let request = json!({ "id": public, "x": 100, "y": 100, "width": 480, "height": 320 });
+    session.call(&mut socket, proto::method::WINDOW_PLACE, request);
+    session.caught_up();
+    assert_eq!(look(&id).output, "TEST-1");
+    assert_eq!(outputs(&id), Some(vec!["TEST-1".to_string()]));
+}
+
+#[test]
 fn a_workspace_bind_onto_another_output_takes_the_pointer_there() {
     const SUPER: u32 = 125;
     const FOUR: u32 = 5;
@@ -4392,6 +4442,10 @@ fn a_stashed_picture_leaves_a_tab_that_brings_it_back() {
                 session.roundtrip();
             }
             assert!(session.state.touch.taken());
+            // Held still before the lift, as the pointer's pull is: 100 px
+            // let go in the same few milliseconds is a flick, which may
+            // carry it to the far corner.
+            std::thread::sleep(Duration::from_millis(150));
             session.state.inject_touch(VirtualTouch::Up { id: 0 });
             session.roundtrip();
             session.caught_up();

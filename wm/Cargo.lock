@@ -2170,7 +2170,7 @@ checksum = "0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64"
 [[package]]
 name = "shojiwm_lib"
 version = "0.1.0"
-source = "git+https://github.com/FormalSnake/ShojiWM.git?rev=5a5f33fd7dac95e83d1fb801c77d2ddbf33bef44#5a5f33fd7dac95e83d1fb801c77d2ddbf33bef44"
+source = "git+https://github.com/FormalSnake/ShojiWM.git?rev=82c3c49aa2f6deb7883bad032ebfddab4984e3c6#82c3c49aa2f6deb7883bad032ebfddab4984e3c6"
 dependencies = [
  "bitflags 2.11.0",
  "bumpalo",
@@ -2209,7 +2209,7 @@ dependencies = [
 [[package]]
 name = "shojiwm_rs"
 version = "0.1.0"
-source = "git+https://github.com/FormalSnake/ShojiWM.git?rev=5a5f33fd7dac95e83d1fb801c77d2ddbf33bef44#5a5f33fd7dac95e83d1fb801c77d2ddbf33bef44"
+source = "git+https://github.com/FormalSnake/ShojiWM.git?rev=82c3c49aa2f6deb7883bad032ebfddab4984e3c6#82c3c49aa2f6deb7883bad032ebfddab4984e3c6"
 dependencies = [
  "serde_json",
  "shojiwm_lib",

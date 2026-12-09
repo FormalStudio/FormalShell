@@ -606,9 +606,25 @@ impl Engine {
         // A picture shows on the output it is leaving and the one it is
         // coming to at once. One with its tab out is off every output, which
         // would leave the tab no scale of its own.
-        window
-            .state(&windows::OUTPUTS)
-            .set((!pip || tab.is_some()).then(|| vec![visual.output.clone()]));
+        // A Wayland float across a seam enters the output past it too, so it
+        // is drawn there and paced by the faster of the two. A tile parked
+        // past its edge on the tape enters only its own, and so does an X11
+        // float: xwayland-satellite moves an X window to each output it
+        // enters.
+        let outputs = (!pip || tab.is_some()).then(|| {
+            let mut outputs = vec![visual.output.clone()];
+            if float && lens.is_none() && window.x11().get_untracked().is_none() {
+                outputs.extend(
+                    self.model
+                        .outputs
+                        .iter()
+                        .filter(|o| o.geo.name != visual.output && o.geo.rect.intersects(&drawn))
+                        .map(|o| o.geo.name.clone()),
+                );
+            }
+            outputs
+        });
+        window.state(&windows::OUTPUTS).set(outputs);
         window.state(&windows::PIP).set(pip);
         // The overview shows the workspaces the output is not on as well.
         let shown = match lens {
