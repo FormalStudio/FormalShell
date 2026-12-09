@@ -13,8 +13,7 @@
 set -euo pipefail
 slot=${FWM_SLOT:-fstest4}
 here=$(cd "$(dirname "$0")" && pwd)
-sdk=${FWM_SHOJIWM:-$HOME/Developer/ShojiWM}
-scp -q "$here/testgame.py" "$here/hostscanout-run.sh" "$sdk/dev/rig/shoji-ipc" g815:/tmp/
+scp -q "$here/testgame.py" "$here/hostscanout-run.sh" "$here/shoji-ipc" g815:/tmp/
 ssh g815 bash -s -- "$slot" "${FWM_TAKE_SEAT:-0}" "${FWM_BIN:-}" "${FS_BIN:-}" "${FWM_PROBE:-}" <<'REMOTE'
 set -u
 slot=$1 take=$2 wm_bin=$3 fs_bin=$4 probe=$5; dir=/home/$slot/gametest-runs

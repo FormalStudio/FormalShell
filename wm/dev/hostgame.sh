@@ -13,8 +13,7 @@
 set -euo pipefail
 slot=${FWM_SLOT:-fstest4}
 here=$(cd "$(dirname "$0")" && pwd)
-sdk=${FWM_SHOJIWM:-$HOME/Developer/ShojiWM-wt/rs-sdk}
-scp -q "$here/testgame.py" "$here/hostgame-run.sh" "$sdk/dev/rig/shoji-ipc" g815:/tmp/
+scp -q "$here/testgame.py" "$here/hostgame-run.sh" "$here/shoji-ipc" g815:/tmp/
 ssh g815 bash -s -- "$slot" <<'REMOTE'
 slot=$1; dir=/home/$slot/gametest-runs
 sudo -n -u "$slot" mkdir -p "$dir"

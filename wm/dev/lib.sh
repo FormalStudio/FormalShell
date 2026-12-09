@@ -26,7 +26,7 @@ key() {
   if [ "${FWM_KEYS:-}" = wtype ]; then typed "$1"; else "$SHOJI_BIN" --key "$1" >/dev/null; fi
   sleep "${2:-0.7}"
 }
-ipc() { ~/shoji-ipc "$@"; }
+ipc() { python3 "$(dirname "${BASH_SOURCE[0]}")/shoji-ipc" "$@"; }
 shot() { grim "$SHOJI_RUN_DIR/$1.png"; }
 windows() {
   ipc state.get | jq -c '{ws: .focusedWorkspaceId, focus: .focusedWindowId, overview,

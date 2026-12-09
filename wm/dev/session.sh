@@ -1,5 +1,5 @@
 #!/bin/bash
-# One scripted session on the rig, run inside ~/shoji-run.sh by dev/check.sh:
+# One scripted session on the rig, run by dev/check.sh:
 # opens windows, drives the binds and the socket, takes screenshots and
 # prints what the socket says after each step.
 set -u

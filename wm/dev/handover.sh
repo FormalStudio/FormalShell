@@ -19,7 +19,7 @@ heard() {
   seen=$(wc -l < "$run/mac.out")
 }
 press() { key "$1" 0.8; heard; printf '%-14s the window heard: %-11s zen %s, focus %s, %s\n' "$1" "${keys:-nothing}" "$(zen)" "$(focus_app)" "$(held)"; }
-hold_over() { ~/shoji-ipc binds.handOver "$1" --listen "${2:-90}" > "$run/holder.out" 2>&1 & holder=$!; sleep 0.6; }
+hold_over() { ipc binds.handOver "$1" --listen "${2:-90}" > "$run/holder.out" 2>&1 & holder=$!; sleep 0.6; }
 
 step "two windows, the Mac one with a tag: the tag is in its row"
 win native > "$run/native.out"; sleep 1.2
