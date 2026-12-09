@@ -22,8 +22,9 @@
 #
 # The shell publishes each card as its surface's blur region
 # (ext-background-effect-v1, `blurRegions` in `debug dump`): the launcher's
-# rects no wider or taller than its card, its scrims' empty, and the
-# toasts' and the bar's non-empty.
+# rects no wider or taller than its card (none for the popover, whose look
+# is opaque on subsurfaces), its scrims' empty, and the
+# shown toast's and the bar's non-empty.
 #
 # No halo either: a card's casts lie outside that region, so
 # a band 8px outside each card shows the text as sharp as the frame with
@@ -116,8 +117,9 @@ shoot() {
   $ipc call switcher cancel > /dev/null 2>&1
   sleep 1
   "$notify_send_bin" -t 0 "Glass" "A card over the text"
-  until_jq 10 "$shot_dir/glass-behind-\$p-toast.json" '.toastCards | length > 0 and ([.blurRegions.surfaces[] | select(.surface == "toasts") | .rects[]] | length > 0)' call debug dump
+  until_jq 10 "$shot_dir/glass-behind-\$p-toast.json" '.toastCards | length > 0' call debug dump
   steady "$shot_dir/glass-behind-\$p-toast.png" "$shot_dir/glass-behind-\$p-none.png"
+  $ipc call debug dump > "$shot_dir/glass-behind-\$p-toast-shown.json" 2>&1
   $ipc call notifications clear > /dev/null 2>&1
   sleep 1.5
 }
@@ -156,14 +158,14 @@ leg_glass_behind_assert() {
     || fail "glass-behind: the compositor offers no ext-background-effect blur"
   jq -e '(.modals[] | select(.namespace == "formalshell:menu") | .card) as $c
     | [.blurRegions.surfaces[] | select(.surface == "menu") | .rects[]] as $r
-    | ($r | length > 0) and all($r[]; .width <= $c.width and .height <= $c.height)
+    | (if .theme.morph then $r | length > 0 else $r | length == 0 end) and all($r[]; .width <= $c.width and .height <= $c.height)
     and ([.blurRegions.surfaces[] | select(.surface | startswith("menu-scrim")) | .rects[]] | length == 0)
     and ([.blurRegions.surfaces[] | select(.surface | startswith("menu-scrim"))] | length > 0)
     and ([.blurRegions.surfaces[] | select(.surface == "bar") | .rects[]] | length > 0)' "$dump" > /dev/null \
     || fail "glass-behind: launcher blur regions wrong: $(jq -c '.blurRegions' "$dump")"
   jq -e '[.blurRegions.surfaces[] | select(.surface == "toasts") | .rects[]] | length > 0' \
-    "$shot_dir/glass-behind-text-toast.json" > /dev/null \
-    || fail "glass-behind: the toast column publishes no blur region: $(jq -c '.blurRegions' "$shot_dir/glass-behind-text-toast.json")"
+    "$shot_dir/glass-behind-bare-toast-shown.json" > /dev/null \
+    || fail "glass-behind: the toast column publishes no blur region: $(jq -c '.blurRegions' "$shot_dir/glass-behind-bare-toast-shown.json")"
   local box
   box=$(jq -r '.modals[] | select(.namespace == "formalshell:menu") | .card | "\(.x) \(.y) \(.width) \(.height)"' "$dump")
   [ -n "$box" ] || fail "glass-behind: no launcher card in the dump"
