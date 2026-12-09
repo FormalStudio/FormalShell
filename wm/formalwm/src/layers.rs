@@ -38,6 +38,16 @@ pub fn blur() -> Effect {
         .stage(dual_kawase_blur(RADIUS, PASSES))
 }
 
+/// The blur over a client's own region: drawn only inside its rects, and
+/// opaque there, so nothing of the alpha the capture leaves at the edges
+/// shows through.
+fn region() -> Effect {
+    Effect::new(backdrop_source())
+        .capture_padding(24)
+        .invalidate(Invalidate::on_source_damage_box(8))
+        .stage(dual_kawase_blur(RADIUS, PASSES))
+}
+
 /// The blur kept to where the surface itself is more opaque than
 /// `threshold`, so a rounded or soft-edged surface blurs to its own shape.
 fn masked(mask: Source, threshold: f64) -> Effect {
@@ -58,6 +68,11 @@ pub fn install(settings: Rc<Settings>, enabled: bool) {
             .as_deref()
             .and_then(|namespace| settings.layer_rule(namespace));
         match rule {
+            // The client named what to blur, an empty region included, so its
+            // own alpha is not read for it.
+            Some(rule) if enabled && rule.blur && layer.blur_region.is_some() => {
+                SurfaceEffects::behind(SurfaceEffect::new(region()).region(EffectRegion::BlurRegion))
+            }
             Some(rule) if enabled && rule.blur => {
                 SurfaceEffects::behind(masked(layer_source(), rule.alpha_threshold))
             }

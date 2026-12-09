@@ -4,10 +4,12 @@ The spec is `docs/superpowers/specs/2026-11-11-shoji.md`, sections 2 to 7. The
 config it replaces is `hyprland.lua` with the g815's `host.lua`. Every line
 below is one behaviour and how it was checked:
 
-- **rig**: run on the rig, guest `fstest3@fstestmac`, one vkms output of
-  1024x768 on software GL. The script is in `wm/dev/`; `dev/check.sh <script>`
-  runs it again and brings its screenshots to `wm/target/rig/`. A name like
-  `11-overview` is the screenshot that shows it.
+- **rig**: run on a g815 rig slot, the engine nested in the slot's headless
+  labwc through winit at 1024x768 (`FWM_SCALE`, default 1). The script is in
+  `wm/dev/`; `dev/rig.sh build` builds it on the g815 and `dev/check.sh
+  <script>` runs it and brings its screenshots to `wm/target/rig/`. A name
+  like `11-overview` is the screenshot that shows it. Rows older than
+  2026-12-09 ran on the mac rig's `fstestmac`, which is gone.
 - **headless**: `formalwm/src/headless.rs`, the engine on the real core with
   two outputs and no display (`dev/rig.sh test -p formalwm`).
 - **unit**: `cargo test` in `wm/`, by test name.
@@ -172,7 +174,7 @@ and 2 of border.
 | The mirrored picture | no | the rig's only second output has no connector, and the core mirrors onto a scanout: the made output's capture shows the bare desk while it mirrors (`52-mirror`) |
 | `outputs.set` `color` | no | vkms has no HDR. The core is given HDR on for a `cm` other than `srgb` and its automatic mode otherwise (line 299 below); `bitdepth`, `sdrBrightness` and `sdrSaturation` have no core setting (it takes SDR white in cd/m² and a gamut, not Hyprland's factors) |
 | `outputs.create` | rig | `outputs.sh`: answers the name, right of the others at y 0, a workspace of its own, one `state.changed`, a window drawn on it (`50-made-output`), kept across a reload; a taken name and a size of 0 are refused |
-| `outputs.create` `refresh`, `outputs.set` `refresh` | headless, unit | headless `two_outputs_and_the_touchpad`: `FAST` made at 1920x1080 and `refresh` 120 reads 120 in `outputs.get`, `outputs.set` `refresh` 75 makes it 75 in place, then it is removed; 0, a negative rate, NaN and infinity refused in `a_refresh_rate_is_a_positive_number_of_hertz`; absent, the core's 60; a message without `refresh` still parses in `layers_and_made_outputs_read_as_the_spec_writes_them`. Run with `cargo test -p formalwm` on the g815 against core efcd1266, not on the rig: `fstestmac` answers no ssh from the studio and no lima runs it, so `outputs.sh` was not run. On the g815's own seat (`dev/hostscanout.sh`, core e6eb7f3) a made output at 120 gets 119 to 121 frame callbacks a second from a client drawing every frame, 107 before core 8a40bf9 put its frames on a grid of periods from the last one |
+| `outputs.create` `refresh`, `outputs.set` `refresh` | headless, unit | headless `two_outputs_and_the_touchpad`: `FAST` made at 1920x1080 and `refresh` 120 reads 120 in `outputs.get`, `outputs.set` `refresh` 75 makes it 75 in place, then it is removed; 0, a negative rate, NaN and infinity refused in `a_refresh_rate_is_a_positive_number_of_hertz`; absent, the core's 60; a message without `refresh` still parses in `layers_and_made_outputs_read_as_the_spec_writes_them`. Run with `cargo test -p formalwm` on the g815 against core efcd1266; `outputs.sh` was not run. On the g815's own seat (`dev/hostscanout.sh`, core e6eb7f3) a made output at 120 gets 119 to 121 frame callbacks a second from a client drawing every frame, 107 before core 8a40bf9 put its frames on a grid of periods from the last one |
 | `outputs.remove` | rig | `outputs.sh`: its workspaces and windows go to the output that is left; an output with a connector and an unknown name are refused; `shell.sh`: its layers are gone from `layers.list` and none is left on the other output, also when it is made again under its name |
 | `theme.set` | rig | `session.sh`, `motion.sh`, `misc.sh`, `layers.sh` |
 | The last theme stands across a settings reload | rig | `overview.sh` |
@@ -388,6 +390,7 @@ Pressed through wtype with FormalShell running and a recorder standing in for
 | --- | --- | --- | --- |
 | 697-702 | Bar, tooltip, osd, switcher: blur from alpha 0.2 | rig | `layers.sh`: bar and osd at 0.10 sharp, at 0.40 frosted; tooltip and switcher are the same rule |
 | 706-714 | Menu, polkit, plugin-overlay, radio, panel, notifications: blur from 0.6 | rig | `layers.sh`: menu and notifications at 0.40 sharp, at 0.70 frosted |
+| | A surface's `ext_background_effect_v1` region: blur its rects alone, an empty region none | rig | `layers.sh` at 1 and 1.25: menu at 0.70 and bar at 0.10 with two rects frosted in each and sharp in the gap between, `none` sharp throughout, a namespace the settings do not name frosted in its two rects; the alpha mask is the fallback for a surface that sets none |
 | 716 | The veil: no blur | rig | `layers.sh` |
 | | A namespace the settings do not name: no blur | rig | `layers.sh` |
 | | The theme's blur off: none | rig | `layers.sh` |
@@ -471,6 +474,34 @@ engine presented; render and CPU time are the core's own
 
 The overview's worst interval is one frame of 34 ms at the open, two
 refreshes, with a render of 32 ms in it; its median render is under one.
+
+### Blur and culling
+
+Nested on the g815's Intel GPU at 240 Hz (`hostbench.sh` with
+`BENCH_ENV=SHOJI_GPU_TIMING_DEBUG=1`), before (core efcd1266) and after
+(core 5a5f33fd, regions and the opaque cut). Per frame: GPU time from DRM
+fdinfo, blur captures and passes, blur GPU time; memory is resident.
+
+| Move | GPU ms | Captures, passes | Blur GPU ms | Memory MiB |
+| --- | --- | --- | --- | --- |
+| Idle | 0.72 to 0.75 | 0, 0 | 0 | 164 to 142 |
+| A toast arriving | 1.19 to 1.12 | 0.43, 1.74 to 0.21, 0.84 | 0.306 to 0.243 | 210 to 116 |
+| A window dragged under quick settings | 2.70 to 1.46 | 2.24, 8.98 to 1.43, 5.71 | 1.124 to 0.575 | 217 to 155 |
+
+A shared half-resolution backdrop for the bar (the core's xray source) took
+captures to 0.80 a frame but raised GPU time to 1.77 ms, so no surface uses
+it. The frames of `layers.sh` at 1 and 1.25 are byte-identical (RMSE 0)
+before and after the opaque cut and the idle release.
+
+`culling.sh` at 1, 1.25 and 1.6: a rounded opaque foot moved and resized
+three times over a still one, and a 0.99 one in its place, each frame of the
+parent's own picture against the same scene redrawn whole: RMSE 0 every
+time, the corners clean. At 1.25 and 1.6 the clipped quad rounded 1 to 2 px
+past the surface, so the core reported no opaque region and culled nothing
+there until 5a5f33fd. The GPU time it prints (top opaque, 0.99, none) is
+within noise nested, so the cut is read off the regions the core logged:
+none at 1.6 before 5a5f33fd, whose unit test takes that logged pair of
+rects (483x733 in a 485x734 quad).
 
 ## The build
 

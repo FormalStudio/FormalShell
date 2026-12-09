@@ -9,7 +9,9 @@
 # FWM_BIN and FS_BIN name another compositor and shell; BENCH_WM_SETTINGS a
 # jq filter laid over the copied formalwm settings, BENCH_SHELL_SETTINGS one
 # over the shell's, BENCH_PHASES the moves to run, BENCH_PERF a perf
-# record of both.
+# record of both. BENCH_ENV=SHOJI_GPU_TIMING_DEBUG=1 adds each move's blur
+# captures, passes and their GPU time per frame; every move ends on the
+# GPU memory the driver holds for the compositor.
 set -u
 name=${1:-run}
 wm_bin=${FWM_BIN:-/opt/fspec/current/bin/formalwm}
@@ -72,6 +74,8 @@ sleep 6
 sh=$(pgrep -n -x formalshell-rs)
 
 gpu() { sudo cat /proc/"$1"/fdinfo/* 2>/dev/null | awk '/drm-client-id/{id=$2} /drm-engine-render/{if(!(id in s))s[id]=$2} END{t=0; for(i in s)t+=s[i]; print t+0}'; }
+# What the GPU driver holds for the compositor, per DRM client once.
+gpu_mem() { sudo cat /proc/"$1"/fdinfo/* 2>/dev/null | awk '/drm-client-id/{id=$2} /^drm-resident-/{k=id":"$1; if(!(k in s)){s[k]=$2*($3=="KiB"?1024:$3=="MiB"?1048576:1)}} END{t=0; for(i in s)t+=s[i]; printf "%d", t}'; }
 cpu() { awk '{print $14+$15}' "/proc/$1/stat" 2>/dev/null || echo 0; }
 # Keys from wtype's virtual keyboard: the nested backend takes none over the
 # control socket.
@@ -105,7 +109,14 @@ phase() {
 import re, sys
 label, ms, gpu_ns, wm_ticks, sh_ticks = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5])
 render, cpu = [], []
+blur = {"captures": 0, "passes": 0, "gpu_ms": 0.0}
 for line in sys.stdin:
+    if "GPU timing aggregate" in line:
+        name = re.search(r"label=\"?([\w-]+)", line); samples = re.search(r"samples=(\d+)", line); total = re.search(r"total_gpu_ms=([0-9.]+)", line)
+        if name and samples and total and name.group(1).startswith(("blur", "backdrop")):
+            if name.group(1) == "backdrop-capture-blit": blur["captures"] += int(samples.group(1))
+            if name.group(1).endswith("-pass"): blur["passes"] += int(samples.group(1))
+            blur["gpu_ms"] += float(total.group(1))
     if "animation timing:" in line and "frame" in line:
         r = re.search(r"render_elapsed_ms=([0-9.]+)", line); c = re.search(r"total_cpu_elapsed_ms=([0-9.]+)", line)
         if r: render.append(float(r.group(1)))
@@ -116,11 +127,18 @@ def stat(v):
 n = len(render)
 print("%-22s %5dms frames=%4d fps=%5.1f gpu=%5.1f%% gpu/frame=%5.2fms wm_cpu=%4.1f%% shell_cpu=%4.1f%% render p50/p95/max=%s cpu=%s" % (
     label, ms, n, n * 1000 / ms, gpu_ns / 1e4 / ms, (gpu_ns / 1e6 / n) if n else 0, wm_ticks * 1000 / ms, sh_ticks * 1000 / ms, stat(render), stat(cpu)))
+if blur["captures"] or blur["passes"]:
+    f = max(n, 1)
+    print("    blur captures/frame=%.2f passes/frame=%.2f blur_gpu/frame=%.3fms" % (blur["captures"] / f, blur["passes"] / f, blur["gpu_ms"] / f))
 ' "$label" "$ms" "$g" "$c" "$s" | sed "s/\$/ gt=${mhz}MHz $(temp)C/"
   sed -n "$((s1l + 1)),\$p" "$out/shell.log" | grep -c "slow" | sed "s/^/    shell slow lines: /"
+  echo "    gpu memory resident: $(( $(gpu_mem "$wm") / 1048576 ))MiB"
 }
 
 still() { sleep 3; }
+# Critical, since the owner's copied state can hold do not disturb.
+toast() { for i in 1 2 3; do notify-send -u critical "bench $i" "a toast arriving over the desktop"; sleep 0.6; grim "$out/toast-$i.png" 2>/dev/null; sleep 0.9; done; }
+drag() { fs panel open quicksettings; sleep 1; scrolls; fs panel close; sleep 0.5; }
 scrolls() { for _ in 1 2 3; do key Super+h 0.5; key Super+l 0.5; done; }
 workspaces() { for _ in 1 2 3; do key Super+code:11 0.5; key Super+code:10 0.5; done; }
 overview() { for _ in 1 2 3; do key Super+o 0.8; key Super+o 0.8; done; }

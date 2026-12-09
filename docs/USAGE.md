@@ -1013,8 +1013,10 @@ the polkit request stay clear at any `surfaceOpacity`. The two exceptions
 are `formalshell:menu` and `formalshell:polkit`, whose content sits on a
 subsurface Hyprland blurs with the root's rule: they keep `ignore_alpha =
 0.6`, so a `surfaceOpacity` under 0.6 leaves those two cards unblurred;
-lower their `ignore_alpha` to match if you want it back. formalwm does not
-read the region yet and blurs each namespace under its own mask.
+lower their `ignore_alpha` to match if you want it back. formalwm reads
+the region too: a namespace its `layers` settings blur is blurred inside the
+region's rects alone, less what the surface marks opaque, and a surface that
+sets no region falls back to the namespace's alpha mask.
 
 The shell asks fontconfig for `sans-serif` (words) and `monospace` (values)
 and never names a family, so the pair of faces is yours to pick. Geist Sans

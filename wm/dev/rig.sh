@@ -26,7 +26,7 @@ if [ -n "${FWM_SHOJIWM:-}" ]; then
   done
 fi
 # After the subcommand: cargo hands an external one (clippy) no global --config.
-ssh g815 "bash -s -- $(printf '%q ' "$base" "$name" "$1" "${patch[@]}" "${@:2}")" <<'REMOTE'
+ssh g815 "bash -s -- $(printf '%q ' "$base" "$name" "$1" ${patch[@]+"${patch[@]}"} "${@:2}")" <<'REMOTE'
 set -euo pipefail
 base=$1 name=$2; shift 2
 cd "$HOME/$base/wm"
