@@ -300,8 +300,8 @@ and 2 of border.
 | 285 | `anr_missed_pings` | no | not ported: the core has no dialog for a client that stopped answering |
 | 288 | The lock is taken back by a restarted shell | no | the core's session lock; the backend agent's sweep proved lock and unlock on this build |
 | 291 | VRR off unless an output asks | rig, headless, unit | every bare session: `Output.vrr` false and the core never asked; `vrr` 2 and 3 as in the host table below; the levels 0 to 3 in `outputs_match_by_connector_then_description_then_the_catch_all` |
-| 294 | Direct scanout per host | headless, no | `directScanout` false in the host file reaches the core's setting for every output, and flipped in the host file it is turned on and back off for the live outputs by a reload. With it on the core sends every surface on the output the scanout dmabuf feedback, and with it off the render feedback, whatever each frame placed on a plane (core test `an_output_sends_one_feedback_for_as_long_as_its_setting_holds`). With the g815's own screens, its owner's host file and `directScanout` on (`dev/hostscanout.sh`, core e6eb7f3, `wm/target/hostscanout-runs/20261209-161426`), each step read off `Output.scanout`, `tearing` and `vrrState` in `outputs.get`: `testgame.py` fullscreen with Vulkan on eDP-1 reads `animation` for both through the open animation, then `transform`, then `primary` with `tearing` `active`; a toast makes it `layerSurface` and `composition`, and dismissing it `primary` and `active` again; a floating window opened over it stays under the fullscreen window and the plane holds; gone, `noCandidate`. A shm client fullscreen with the pointer hidden reads `formatRefused` and `active`, and with the pointer walked onto it `cursorVisible`. VRR (`vrr` 3) goes `active` as the game maps and `off` after it, with 3889 frames presented of 3889 callbacks over 12 s and no MSC gap. With `directScanout` off every output reads `disabled`. The shell's `debug dump` carries the same three per output. On DP-2, where the driver refuses async flips (`20261209-155906`), `tearing` reads `recovering` while a client gets 60 frames a second with none discarded: the rejected flip goes out synced in the same submit and the next tries async once, so there is no loop. Not seen: `floatingWindow`, since formalwm keeps a fullscreen window above every float, and a black flash as the toast comes and goes, which was not read by eye |
-| 299 | Auto HDR | headless, g815 | every output is given the core's automatic mode: SDR until a fullscreen window shows HDR content. On the g815's HDMI-A-1 (AOC, peak 455.5) with `dev/hostscanout.sh` (core e6eb7f3): while SDR its preferred description is sRGB with luminances 0.0003, 203, 203 and target 0.0003 to 456; a surface tagged PQ with no levels reads `colorTransform` and switches nothing; PQ with MaxCLL 1000, scRGB, and mpv (`--target-colorspace-hint`, a BT.2020 PQ test source) each switch it to HDR10 once and back to SDR after, mpv re-tags its surface after the switch and reads SDR for 450 ms, which without the core's 1.5 s hold took the output to HDR10, SDR and HDR10 again. A fullscreen PQ buffer at the output's own levels still reads `colorTransform`: formalwm leaves `hdr.sdrGamut` at native, and the encode stretches tagged content over the panel's gamut too, so passing it through would change its colours; the passthrough is proven for sRGB SDR primaries in core tests only |
+| 294 | Direct scanout per host | headless, no | `directScanout` false in the host file reaches the core's setting for every output, and flipped in the host file it is turned on and back off for the live outputs by a reload. With it on the core sends every surface on the output the scanout dmabuf feedback, and with it off the render feedback, whatever each frame placed on a plane (core test `an_output_sends_one_feedback_for_as_long_as_its_setting_holds`). With the g815's own screens, its owner's host file and `directScanout` on (`dev/hostscanout.sh`, core e6eb7f3, `wm/target/hostscanout-runs/20261209-161426`), each step read off `Output.scanout`, `tearing` and `vrrState` in `outputs.get`: `testgame.py` fullscreen with Vulkan on eDP-1 reads `animation` for both through the open animation, then `transform`, then `primary` with `tearing` `active`; a toast makes it `layerSurface` and `composition`, and dismissing it `primary` and `active` again; a floating window opened over it stays under the fullscreen window and the plane holds; gone, `noCandidate`. A shm client fullscreen with the pointer hidden reads `formatRefused` and `active`, and with the pointer walked onto it `cursorVisible`. VRR (`vrr` 3) goes `active` as the game maps and `off` after it, with 3889 frames presented of 3889 callbacks over 12 s and no MSC gap. With `directScanout` off every output reads `disabled`. The shell's `debug dump` carries the same three per output. On DP-2, where the driver refuses async flips (`20261209-155906`), `tearing` reads `recovering` while a client gets 60 frames a second with none discarded: the rejected flip goes out synced in the same submit and the next tries async once, so there is no loop. On core 82c3c49a (`20261209-183408`): a picture-in-picture window over the game reads `floatingWindow`, being the one float formalwm keeps above a fullscreen window, and `primary` once it closes; 60 screencopy frames through the toast's arrival and dismissal (`switch/`) all carry the game's red and yellow corner quads with means 0.3145 to 0.3160, so the switch between the plane and composition shows no black or stale frame |
+| 299 | Auto HDR | headless, g815 | every output is given the core's automatic mode: SDR until a fullscreen window shows HDR content. On the g815's HDMI-A-1 (AOC, peak 455.5) with `dev/hostscanout.sh` (core e6eb7f3): while SDR its preferred description is sRGB with luminances 0.0003, 203, 203 and target 0.0003 to 456; a surface tagged PQ with no levels reads `colorTransform` and switches nothing; PQ with MaxCLL 1000, scRGB, and mpv (`--target-colorspace-hint`, a BT.2020 PQ test source) each switch it to HDR10 once and back to SDR after, mpv re-tags its surface after the switch and reads SDR for 450 ms, which without the core's 1.5 s hold took the output to HDR10, SDR and HDR10 again. A fullscreen PQ buffer at the output's own levels still reads `colorTransform`: formalwm leaves `hdr.sdrGamut` at native, and the encode stretches tagged content over the panel's gamut too, so passing it through would change its colours; the passthrough is proven for sRGB SDR primaries in core tests only. Core 6b0f6905 keeps graded content (levels past SDR) in its own primaries and passes a fullscreen PQ buffer through under a native `sdrGamut` when its levels fit the output: on core 82c3c49a mpv's BT.2020 PQ source reads `primary` on HDMI-A-1, `layerSurface` under a toast and `primary` again, with one HDR10 switch, the connector's HDR metadata blob identical on the plane and composited, and the stripes' colours identical in both captures; the base build (`20261209-173953`) reads `colorTransform` throughout |
 | 306-308 | Xwayland renders at scale 1 | no | no Xwayland on the rig, no core setting |
 | 318-322 | The DualSense touchpad: flat, 0.7 | no | handed to the core by device name; no such device on the rig |
 | 329-346 | The animations | rig | the motion section |
@@ -456,6 +456,13 @@ Also in `retargeting_mid_flight_keeps_the_velocity`,
 `a_tween_restarts_from_where_it_is`,
 `a_window_that_changes_place_starts_from_where_it_is_drawn`.
 
+A spring rests once it is under half a logical pixel from its target and
+under 10 px a second (formalwm 8d6d6fe6, `a_tape_scroll_rests_once_it_is_under_half_a_pixel`).
+On the g815 (`hostscanout.sh`, `FORMALWM_FRAMES`) five foot windows' tape
+scroll took 129 frames in 524 ms against 187 in 735 ms at 0.5 px of
+distance alone, the opening scroll 123 against 166, and the engine drew no
+frame in the 2 s after either.
+
 With `motion.enabled` false every one of them lands in a single frame
 (`motion.sh`: switch, scroll, overview, zen, open, close, console;
 `with_motion_off_everything_lands_at_once`).
@@ -474,6 +481,18 @@ engine presented; render and CPU time are the core's own
 
 The overview's worst interval is one frame of 34 ms at the open, two
 refreshes, with a render of 32 ms in it; its median render is under one.
+
+### Pacing across outputs
+
+On the g815 with core 82c3c49a (`hostscanout.sh`, `fwm-frameprobe`, one
+second each): a float across the seam of DP-2 (60 Hz) and HDMI-A-1 (240 Hz)
+gets 240 frame callbacks and 240 presented, where before it was paced at
+DP-2's 60 with 180 discarded; one wholly on DP-2 gets 60; one covered by a
+fullscreen window about 1. Its scale stays the output it covers most
+(`a_window_on_two_outputs_is_paced_by_the_faster_awake_one`). A float placed
+across a seam enters both outputs (`a_float_placed_across_a_seam_enters_both_outputs`);
+an X11 window enters its own alone, since xwayland-satellite moves an X
+window to each output it enters.
 
 ### Blur and culling
 
@@ -502,6 +521,12 @@ there until 5a5f33fd. The GPU time it prints (top opaque, 0.99, none) is
 within noise nested, so the cut is read off the regions the core logged:
 none at 1.6 before 5a5f33fd, whose unit test takes that logged pair of
 rects (483x733 in a 485x734 quad).
+
+Core ae960732 leaves the blur's last upsample to the display draw, so a
+capture is three passes, not four. On the same rig: `layers.sh` and
+`misc.sh` byte-identical (RMSE 0) to the build before; GPU time the same (a
+toast 1.12 ms, a drag under quick settings 2.00 ms); resident memory through
+the drag 175.3 to 170.3 MiB.
 
 ## The build
 
@@ -591,6 +616,4 @@ run of its workspace at e6493f8 has 581 passing).
 
 Needs the g815: Minecraft's confinement as an X11 window, the dynamic cursor
 on a hardware cursor plane, Sober itself on a plane (`testgame.py` stands in
-for it), no black flash when a toast comes and goes read by eye, and a BT.2020
-PQ buffer on a plane, which needs a dmabuf HDR client and `hdr.sdrGamut`
-`srgb`, a key formalwm does not set.
+for it), and a black flash read by eye on a real panel rather than off screencopy.

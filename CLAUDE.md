@@ -27,7 +27,7 @@ Guidance for Claude Code (claude.ai/code) when working in this repository.
 
 There is no Nix anywhere: the macbook, g815 and e1504g carry none.
 Everything that compiles or runs the shell goes through `dev/remote.sh` to
-g815, or to the mac rig while g815 is off, since the mac itself has no
+g815, since neither mac a session runs from (the macbook, the studio) has
 pipewire, PAM or Wayland to link.
 
 - The rig is g815: `dev/remote.sh {build|lint|cargo|check|smoke|smoke-affected|smoke-all|run|sync|pull|shell}`
@@ -58,35 +58,20 @@ pipewire, PAM or Wayland to link.
   saved state on a throwaway overlay (`fspec vm resume`, ~1.5s), copies the
   tree and the build in, runs, pulls the artifacts and stops it, which drops
   everything the run wrote. Nothing compiles in a guest. `dev/vm.sh shell`
-  is a shell in one. The guests are g815's, so the mac rig refuses these
-  runs. A save goes stale once an apply changes a guest's disk: `fspec vm
+  is a shell in one. The guests are g815's. A save goes stale once an apply changes a guest's disk: `fspec vm
   stop`, `fspec vm start`, `fspec vm save` after `fspec apply --host
   fstestvm<n>`, with the boot's autologin session ended first (`loginctl
   terminate-session` on kyan's seat0 one) so the save sits at the greeter:
   an active seat0 session of the shell's user lets logind power off
   unasked, and `--power` reads the password path. The mac's `fspec` has to carry `vm resume` (FormalSpec main).
-- **The mac rig** takes over when g815 is off (it powers down around 22:00
-  for the night): `FS_RIG=g815|mac` picks one, and unset, a g815 that does
-  not answer ssh in 5s sends the command to `mac`, booting the guest first
-  when it is stopped (`dev/mac-vm.sh {start|stop|status|apply}`, ~10s from
-  cold). It is `fstestmac`, an openSUSE Tumbleweed aarch64 lima guest on
-  Apple's Virtualization framework (8 vCPU, 16 GiB, its own disk, nothing of
-  the mac mounted), with four slot users of the same shape (`fstest0` to
-  `fstest3`, locks `/tmp/formalshell-mac-<n>.lock`). Every verb works there;
-  each Hyprland runs on a vkms card of its own (`vkms-<user>`) with
-  llvmpipe instead of nesting, at about 33 frames a second. Measured
-  against g815 on the same tree: a no-op build 1.7s (g815 1.6s), one
-  `formalshell-rs` file 37s (27s), a cold worktree 108s (54s), `just smoke
-  --menu` 37s warm (38s), a one-file `smoke-affected` 117s (105s), the core
-  set 91s over four slots, `smoke-all` ~27 min. Budgets do not hold there: `leg_<n>_budget` legs
-  (`--idle`, `--menu-budget`, `--r0-measure`, so `dev/perf-gate.py` too,
-  which pins `FS_RIG=g815`) are refused and left out of its run lists, as
-  are the `vm_only` legs. `--menu-hover` (its drive outruns the 40s
-  frame) and `--lyrics` (the lit row reads as still moving at a burst's
-  end) fail there on timing alone, and `--capture-scroll` too: that
-  guest's Hyprland 0.56 never hands the pager the wheel through the
-  overlay's cut input region (g815's 0.57 does); read them on g815. Release tarballs and
-  the hosts' fspec packages build on g815 only; shipping waits for it.
+- **The mac rig is gone.** `fstestmac`, the openSUSE Tumbleweed aarch64
+  lima guest that took over while g815 was off, exists on neither the
+  studio nor the macbook, and neither carries lima. `dev/remote.sh` still
+  sends `FS_RIG=mac`, and an unset `FS_RIG` with a g815 that does not
+  answer ssh in 5s, to `dev/mac-vm.sh`, which then fails; the spec keeps
+  `hosts/fstestmac`. While g815 is off (it powers down around 22:00 for the
+  night) nothing builds or runs: the work waits for it. Release tarballs and
+  the hosts' fspec packages build on g815 only.
 - **The default check for a change is `just smoke-affected [base]`** (or
   `just smoke <flags>` for the legs you know it touches). It diffs against
   the merge base with `origin/main` (or `base`), uncommitted and untracked
@@ -96,8 +81,7 @@ pipewire, PAM or Wayland to link.
   packaging run nothing; shared code (the ui kit, fs-theme, the wayland
   core, motion, the scaffold) and any path the map does not name run the
   `core` set (the `core` list in `dev/smoke-map.toml`); a leg's own file runs that leg; vm_only legs run on
-  the VM rig beside the rig's runs (on the mac rig they are named and
-  skipped). Expected: one surface file ~1m45s warm (a ~25s build,
+  the VM rig beside the rig's runs. Expected: one surface file ~1m45s warm (a ~25s build,
   then its legs side by side), ~2m15s from a cold worktree, the core set
   ~1m40s, a docs-only change a few seconds; a change reaching a VM leg
   takes that leg's own time (`--wifi` ~3m40s), 4m10s to 5m for the core
@@ -231,7 +215,7 @@ How a run works:
   `artifacts/`. A new leg moving a selection uses the same helpers.
 
 - Session mode is decided by the machine, never by a flag: a machine with a
-  vkms card (the VM rig and the mac rig load one) runs Hyprland on that
+  vkms card (the VM rig loads one) runs Hyprland on that
   software KMS card, and a real host nests it in the running session. A
   guest's display card must carry no render node (the VM rig's is plain
   VGA): Hyprland on vkms allocates on any render node it finds, and on
@@ -2025,10 +2009,12 @@ committed outputs as JSON, which `dev/remote.sh`, `dev/vm.sh` and
 
 ## Hosts and the g815 rig
 
-Sessions run from the macbook, which has no Wayland at all, so every build,
-check and smoke run happens on g815 through `dev/remote.sh` (the
-verification loop above), or on the mac rig while g815 is off. g815 and e1504g are both openSUSE Tumbleweed
-managed by fspec (FormalSpec); the owner's spec is `~/.config/formalspec`
+Sessions run from the macbook or the studio (its key is in
+`hosts/g815/rig.star`'s `RIG_KEYS` beside the macbook's), neither of which
+has Wayland, so every build, check and smoke run happens on g815 through
+`dev/remote.sh` (the verification loop above). g815 runs CachyOS and
+e1504g openSUSE Tumbleweed, both managed by fspec (FormalSpec); the
+owner's spec is `~/.config/formalspec`
 (FormalSnake/dotfiles, branch `main`). Both are reachable over ssh with
 passwordless sudo.
 
@@ -2063,16 +2049,10 @@ Apply and look; anything that drives a surface goes through the nested
 rig, which on e1504g means `dev/smoke.sh` with `FS_RESULT` pointing at a
 result built on g815 and copied over.
 
-The mac rig lives in the same spec: `hosts/fstestmac/lima.yaml` is the VM
-(its first boot builds an fspec for the guest), `hosts/fstestmac/host.star`
-what runs in it (the slot users, `formalshell-rig-vkms` making a card per
-slot through vkms's configfs, Hyprland and the legs' tools, wlrctl built
-from source since Tumbleweed carries it for x86_64 only, and the
-formalshell package built in the guest for aarch64). Recreate it with
-`limactl delete fstestmac`, `dev/mac-vm.sh start`, then `dev/mac-vm.sh
-apply`. fspec's own `vm()` drives qemu on a KVM host only, hence the
-script; aarch64 Tumbleweed has no history snapshots, so the guest's repos
-roll and `fspec.lock` pins none for it.
+The spec still carries the mac rig's `hosts/fstestmac` (`lima.yaml` for the
+VM, `host.star` for what ran in it), but no guest is made from it: bringing
+it back is `dev/mac-vm.sh start` then `dev/mac-vm.sh apply` on a mac with
+lima installed.
 
 The VM rig lives there too: `hosts/fstestvm/host.star` declares the four
 guests (4 CPUs, 3 GiB each, KSM on g815 merging what they share) and what
@@ -2228,11 +2208,17 @@ a Linux host.
 - License MIT. Every file substantially ported from DankMaterialShell keeps
   a `// Portions from DankMaterialShell (MIT, Copyright 2025 Avenge Media LLC)`
   header line.
-- Hyprland is the only compositor (owner, 2026-11-06: mango support was
-  removed). Compositor work goes in
+- The shell runs under two compositors (mango support was removed,
+  owner, 2026-11-06): Hyprland, and formalwm, FormalShell's own engine on
+  ShojiWM in `wm/` (pinned in `wm/formalwm/Cargo.toml`, results in
+  `wm/VERIFIED.md`), which is g815's desktop session. A set
+  `SHOJIWM_SOCKET` picks formalwm, else Hyprland; `FS_COMPOSITOR=shoji`
+  runs a smoke leg under it (`dev/compositor/shoji.sh`,
+  `docs/superpowers/shoji-legs.md`). Compositor work goes in
   `crates/formalshell-rs/src/services/compositor/`: the snapshot
   (`mod.rs`, over `fs_types`' `Window` and `Workspace`), the typed
-  `Command`s every caller sends, and `hyprland/`
+  `Command`s every caller sends, `shoji/` speaking `fs-wm-proto`'s JSON
+  socket, and `hyprland/`
   with the `.socket.sock` and `.socket2.sock` clients, `hyprctl eval`
   for writes and `hyprctl reload`, and every Hyprland codec (the `j/`
   answers, monitor rules, keyboard devices, the binds table). Nothing
