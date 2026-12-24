@@ -15,7 +15,7 @@ use fs_info::notifications::{self as model, Action, AddOpts, Notif, Patch, Urgen
 use fs_info::reminders;
 use fs_system::appicon::{DesktopEntry, Window, by_class};
 use fs_js as js;
-use fs_notifd::{CloseReason, Event, Image, ImageData, Server};
+use fs_notifd::{CloseReason, Event, Identity, Image, ImageData, Server};
 use fs_types::NotificationId;
 use serde_json::{Value, json};
 
@@ -747,7 +747,8 @@ pub fn start(ctx: &Ctx) {
 }
 
 async fn run(ctx: Ctx) {
-    let (server, events) = match Server::start(env!("CARGO_PKG_VERSION")).await {
+    let identity = Identity { name: "formalshell".into(), vendor: "FormalShell".into(), version: env!("CARGO_PKG_VERSION").into() };
+    let (server, events) = match Server::start(identity).await {
         Ok(s) => s,
         Err(err) => {
             eprintln!("notifications: {err}");

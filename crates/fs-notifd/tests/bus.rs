@@ -5,7 +5,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use async_channel::Receiver;
-use fs_notifd::{CloseReason, Error, Event, Image, Server, Urgency};
+use fs_notifd::{CloseReason, Error, Event, Identity, Image, Server, Urgency};
 use futures_lite::StreamExt;
 use zbus::connection::Builder;
 use zbus::zvariant::Value;
@@ -92,6 +92,10 @@ trait Client {
     fn activation_token(&self, id: u32, activation_token: &str) -> zbus::Result<()>;
 }
 
+fn identity() -> Identity {
+    Identity { name: "exampleshell".into(), vendor: "Example".into(), version: "1.2.3".into() }
+}
+
 struct Rig {
     _bus: Bus,
     server: Server,
@@ -102,7 +106,7 @@ struct Rig {
 impl Rig {
     async fn new() -> Rig {
         let bus = Bus::start();
-        let (server, events) = Server::start_on(bus.builder(), env!("CARGO_PKG_VERSION")).await.unwrap();
+        let (server, events) = Server::start_on(bus.builder(), identity()).await.unwrap();
         let client = bus.builder().build().await.unwrap();
         Rig { _bus: bus, server, events, client }
     }
@@ -157,7 +161,7 @@ fn identity_and_capabilities_hold() {
         let p = rig.proxy().await;
         assert_eq!(
             p.get_server_information().await.unwrap(),
-            ("formalshell".into(), "FormalShell".into(), env!("CARGO_PKG_VERSION").into(), "1.2".into())
+            ("exampleshell".into(), "Example".into(), "1.2.3".into(), "1.2".into())
         );
         assert_eq!(p.get_capabilities().await.unwrap(), ["persistence", "body", "actions", "icon-static"]);
     });
@@ -407,10 +411,10 @@ fn image_hints() {
 fn a_second_server_waits_in_line_and_steals_nothing() {
     run(async {
         let rig = Rig::new().await;
-        let (_second, second_events) = Server::start_on(rig._bus.builder(), "9.9").await.unwrap();
+        let (_second, second_events) = Server::start_on(rig._bus.builder(), Identity { name: "second".into(), ..identity() }).await.unwrap();
 
         let p = rig.proxy().await;
-        assert_eq!(p.get_server_information().await.unwrap().0, "formalshell");
+        assert_eq!(p.get_server_information().await.unwrap().0, "exampleshell");
         p.notify("a", 0, "", "s", "", &[], hints(vec![]), 0).await.unwrap();
         notified(&rig.events).await;
         assert!(quiet(second_events.recv()).await);
@@ -422,13 +426,13 @@ fn the_name_comes_over_once_its_owner_exits() {
     run(async {
         let bus = Bus::start();
         let squatter = bus.builder().name("org.freedesktop.Notifications").unwrap().build().await.unwrap();
-        let (_server, events) = Server::start_on(bus.builder(), env!("CARGO_PKG_VERSION")).await.unwrap();
+        let (_server, events) = Server::start_on(bus.builder(), identity()).await.unwrap();
         drop(squatter);
 
         let client = bus.builder().build().await.unwrap();
         let p = ClientProxy::new(&client).await.unwrap();
         within(async {
-            while !matches!(p.get_server_information().await, Ok((name, ..)) if name == "formalshell") {
+            while !matches!(p.get_server_information().await, Ok((name, ..)) if name == "exampleshell") {
                 async_io::Timer::after(Duration::from_millis(20)).await;
             }
         })

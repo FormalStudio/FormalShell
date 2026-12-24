@@ -11,6 +11,8 @@ use zeroize::Zeroizing;
 
 use crate::runtime::{Ctx, Msg, Publisher};
 
+const AGENT_PATH: &str = "/org/formalshell/PolkitAgent";
+
 /// What the dialog shows, as the flow moves.
 #[derive(Debug)]
 pub enum Event {
@@ -61,7 +63,7 @@ async fn run(publisher: Publisher, cmds: async_channel::Receiver<Cmd>) {
         Ok(s) => s,
         Err(err) => return eprintln!("polkit: no logind session: {err}"),
     };
-    let agent = match Agent::register(&conn, &session.id).await {
+    let agent = match Agent::register(&conn, &session.id, AGENT_PATH).await {
         Ok(a) => a,
         Err(err) => return eprintln!("polkit: registering the agent: {err}"),
     };

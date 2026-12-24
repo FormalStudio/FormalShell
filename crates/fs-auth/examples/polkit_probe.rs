@@ -24,7 +24,7 @@ fn main() {
     let ok = futures_lite::future::block_on(async {
         let connection = zbus::Connection::system().await.expect("system bus");
         let session = fs_auth::user::session(&connection).await.expect("logind session");
-        let agent = Agent::register(&connection, &session.id).await.expect("register agent");
+        let agent = Agent::register(&connection, &session.id, "/org/example/PolkitProbe").await.expect("register agent");
         println!("registered session={}", session.id);
 
         let rc = pkexec(&command);

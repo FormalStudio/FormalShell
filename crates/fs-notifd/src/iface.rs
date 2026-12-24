@@ -19,7 +19,8 @@ impl Notifications {
     }
 
     fn get_server_information(&self) -> (String, String, String, String) {
-        (crate::NAME.into(), crate::VENDOR.into(), self.shared.version.clone(), crate::SPEC_VERSION.into())
+        let id = &self.shared.identity;
+        (id.name.clone(), id.vendor.clone(), id.version.clone(), crate::SPEC_VERSION.into())
     }
 
     #[allow(clippy::too_many_arguments)]

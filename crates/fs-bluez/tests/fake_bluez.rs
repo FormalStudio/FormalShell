@@ -445,9 +445,10 @@ fn the_agent_registers_answers_and_rejects() {
         let conn = daemon.conn().await;
         let (bluez, _rx, monitor) = Bluez::connect(&conn).await.unwrap();
         ex.spawn(monitor.run()).detach();
-        let session = bluez.register_agent(Capability::DisplayYesNo).await.unwrap();
+        let session = bluez.register_agent("/org/example/shell/agent", Capability::DisplayYesNo).await.unwrap();
         let requests = session.requests().clone();
         let agent_path = session.path().to_owned();
+        assert!(agent_path.starts_with("/org/example/shell/agent/"), "{agent_path}");
         assert_eq!(*registered.lock().unwrap(), vec![(agent_path.clone(), "DisplayYesNo".to_string())]);
         assert!(*default_requested.lock().unwrap());
 

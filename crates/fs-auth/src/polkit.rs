@@ -17,8 +17,6 @@ use zbus::zvariant::{OwnedValue, Value};
 use zbus::{Connection, interface};
 use zeroize::Zeroizing;
 
-const AGENT_PATH: &str = "/org/formalshell/PolkitAgent";
-
 const AUTHORITY_NAME: &str = "org.freedesktop.PolicyKit1";
 const AUTHORITY_PATH: &str = "/org/freedesktop/PolicyKit1/Authority";
 const AUTHORITY_IFACE: &str = "org.freedesktop.PolicyKit1.Authority";
@@ -139,11 +137,10 @@ pub struct Agent {
 type Subject = (String, HashMap<String, Value<'static>>);
 
 impl Agent {
-    /// Serves the agent at [`AGENT_PATH`] on `connection` (the system bus) and
-    /// registers it for the logind session `session_id`
+    /// Serves the agent at `path`, the caller's own, on `connection` (the
+    /// system bus) and registers it for the logind session `session_id`
     /// ([`crate::user::session`]).
-    pub async fn register(connection: &Connection, session_id: &str) -> zbus::Result<Self> {
-        let path = AGENT_PATH;
+    pub async fn register(connection: &Connection, session_id: &str, path: &str) -> zbus::Result<Self> {
         let (tx, requests) = async_channel::unbounded();
         let iface = AgentIface { requests: tx, pending: Arc::default() };
         connection.object_server().at(path, iface).await?;

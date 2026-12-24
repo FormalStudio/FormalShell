@@ -18,8 +18,6 @@ use async_channel::{Receiver, Sender};
 use pam_sys2 as sys;
 use zeroize::{Zeroize, Zeroizing};
 
-pub const LOCK_SERVICE: &str = "formalshell-lock";
-
 /// Linux-PAM's extension style (_pam_types.h), not in pam-sys2's root.
 const PAM_RADIO_TYPE: c_int = 5;
 

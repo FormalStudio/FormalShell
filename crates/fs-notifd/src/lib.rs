@@ -53,9 +53,14 @@ impl From<zbus::Error> for Error {
     }
 }
 
-/// What `GetServerInformation` reports: the identity `formalshell`, spec 1.2.
-pub(crate) const NAME: &str = "formalshell";
-pub(crate) const VENDOR: &str = "FormalShell";
+/// Who `GetServerInformation` says is serving.
+#[derive(Debug, Clone)]
+pub struct Identity {
+    pub name: String,
+    pub vendor: String,
+    pub version: String,
+}
+
 pub(crate) const SPEC_VERSION: &str = "1.2";
 /// No markup; actions, persistence and static icons are served.
 pub(crate) const CAPABILITIES: [&str; 4] = ["persistence", "body", "actions", "icon-static"];
@@ -79,7 +84,7 @@ pub(crate) struct State {
 pub(crate) struct Shared {
     state: Mutex<State>,
     tx: Sender<Event>,
-    pub(crate) version: String,
+    pub(crate) identity: Identity,
 }
 
 impl Shared {
@@ -134,19 +139,19 @@ pub struct Server {
 }
 
 impl Server {
-    /// Serves on the session bus, reporting `version` as the server version.
-    pub async fn start(version: &str) -> Result<(Server, Receiver<Event>), Error> {
-        Self::start_on(Builder::session()?, version).await
+    /// Serves on the session bus as `identity`.
+    pub async fn start(identity: Identity) -> Result<(Server, Receiver<Event>), Error> {
+        Self::start_on(Builder::session()?, identity).await
     }
 
     /// Serves on the bus `builder` connects to. The builder must not have a
     /// name or interfaces of its own.
-    pub async fn start_on(builder: Builder<'_>, version: &str) -> Result<(Server, Receiver<Event>), Error> {
+    pub async fn start_on(builder: Builder<'_>, identity: Identity) -> Result<(Server, Receiver<Event>), Error> {
         let (tx, rx) = async_channel::unbounded();
         let shared = Arc::new(Shared {
             state: Mutex::new(State { next_id: 1, live: BTreeMap::new() }),
             tx,
-            version: version.to_owned(),
+            identity,
         });
         let conn = builder.serve_at(OBJECT_PATH, iface::Notifications { shared: shared.clone() })?.build().await?;
         // The builder always passes DoNotQueue, and request_name's defaults replace the owner.

@@ -6,9 +6,6 @@
 use async_channel::{Receiver, Sender, bounded};
 use zbus::zvariant::ObjectPath;
 
-/// The object path agents are served under, one child per registration.
-pub const AGENT_PATH: &str = "/org/formalshell/bluez/agent";
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Capability {
     DisplayOnly,

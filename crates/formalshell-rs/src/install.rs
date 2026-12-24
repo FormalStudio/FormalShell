@@ -11,8 +11,10 @@ use crate::services::proc::on_path;
 const REPO: &str = "FormalStudio/FormalShell";
 /// First line of every Hyprland file the installer owns.
 const MARKER: &str = "-- Written by `formalshell install`; `formalshell update` rewrites it.";
+/// The PAM service the lock screen authenticates against.
+pub const LOCK_SERVICE: &str = "formalshell-lock";
 fn pam_path() -> String {
-    format!("/etc/pam.d/{}", fs_auth::pam::LOCK_SERVICE)
+    format!("/etc/pam.d/{LOCK_SERVICE}")
 }
 const GREETD_CONFIG: &str = "/etc/greetd/config.toml";
 const GREETD_BACKUP: &str = "/etc/greetd/config.toml.pre-formalshell";

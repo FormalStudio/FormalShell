@@ -17,7 +17,7 @@ use zbus::proxy::CacheProperties;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath};
 use zbus::{Connection, MatchRule, Message, MessageStream};
 
-use crate::agent::{AGENT_PATH, Agent, AgentRequest, Capability};
+use crate::agent::{Agent, AgentRequest, Capability};
 use crate::proxies::{Adapter1Proxy, AgentManager1Proxy, Device1Proxy, MediaPlayer1Proxy};
 use crate::state::{ADAPTER_IFACE, Activity, BATTERY_IFACE, DEVICE_IFACE, Device, Event, PLAYER_IFACE, Props, State};
 
@@ -273,12 +273,13 @@ impl Bluez {
     }
 
     /// Serves an `Agent1` and makes it BlueZ's default, until the returned
-    /// session is dropped.
-    pub async fn register_agent(&self, capability: Capability) -> Result<AgentSession> {
+    /// session is dropped. `base_path` is the caller's own object path, and
+    /// each registration is served at a child of it.
+    pub async fn register_agent(&self, base_path: &str, capability: Capability) -> Result<AgentSession> {
         let (agent, requests) = Agent::channel();
         // A path per registration: the last session's unregister runs after
         // it is dropped, and must not take this one's agent with it.
-        let path = format!("{AGENT_PATH}/{}", AGENTS.fetch_add(1, Ordering::Relaxed));
+        let path = format!("{base_path}/{}", AGENTS.fetch_add(1, Ordering::Relaxed));
         self.conn.object_server().at(path.as_str(), agent).await?;
         let session = AgentSession { requests, conn: self.conn.clone(), path };
         let object = ObjectPath::try_from(session.path.as_str()).map_err(zbus::Error::from)?;

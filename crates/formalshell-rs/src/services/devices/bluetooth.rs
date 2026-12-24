@@ -27,6 +27,7 @@ use crate::services::wants::{self, Source};
 use crate::store;
 
 const ACTION_TIMEOUT: Duration = Duration::from_secs(20);
+const AGENT_PATH: &str = "/org/formalshell/bluez/agent";
 
 /// A paired device's failure once it has forgotten this adapter; tapping the
 /// row again runs [`ActionKind::Repair`].
@@ -462,7 +463,7 @@ async fn pair_and_connect(b: &fs_bluez::Bluez, address: BtAddress) -> fs_bluez::
 /// accepted; any other device's are refused.
 async fn pair(b: &fs_bluez::Bluez, address: BtAddress) -> fs_bluez::Result<()> {
     use fs_bluez::agent::{AgentRequest, Capability};
-    let session = match b.register_agent(Capability::DisplayYesNo).await {
+    let session = match b.register_agent(AGENT_PATH, Capability::DisplayYesNo).await {
         Ok(session) => Some(session),
         Err(e) => {
             eprintln!("bluetooth: agent: {e}");

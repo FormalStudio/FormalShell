@@ -76,7 +76,7 @@ fn two_virtual_controllers_discover_pair_and_forget() {
         assert_ne!(local.address, remote.address);
         assert_eq!(bluez.state().default_adapter().unwrap().path, local.path);
 
-        let session = bluez.register_agent(Capability::DisplayYesNo).await.unwrap();
+        let session = bluez.register_agent("/org/example/shell/agent", Capability::DisplayYesNo).await.unwrap();
         let requests = session.requests().clone();
         ex.spawn(async move {
             while let Ok(request) = requests.recv().await {

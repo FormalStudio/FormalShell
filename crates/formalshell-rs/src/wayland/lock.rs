@@ -1024,7 +1024,7 @@ impl App {
             let keyring_password = password.clone();
             let prompter = prompter_slot;
             let outcome = match crate::services::users::login() {
-                Some(user) => pam::check(pam::LOCK_SERVICE, user, password),
+                Some(user) => pam::check(crate::install::LOCK_SERVICE, user, password),
                 None => Outcome::StartFailed("no user".into()),
             };
             let unlocked = outcome == Outcome::Success;
