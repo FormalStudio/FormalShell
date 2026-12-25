@@ -256,6 +256,22 @@ fn replaces_id_updates_in_place() {
 }
 
 #[test]
+fn the_sender_is_the_connection_that_sent_it() {
+    run(async {
+        let rig = Rig::new().await;
+        let other = rig._bus.builder().build().await.unwrap();
+        let name = |c: &Connection| c.unique_name().unwrap().to_string();
+
+        let id = rig.proxy().await.notify("a", 0, "", "s", "", &[], hints(vec![]), 0).await.unwrap();
+        assert_eq!(notified(&rig.events).await.sender, name(&rig.client));
+
+        let p = ClientProxy::new(&other).await.unwrap();
+        assert_eq!(p.notify("a", id, "", "s", "", &[], hints(vec![]), 0).await.unwrap(), id);
+        assert_eq!(replaced(&rig.events).await.sender, name(&other));
+    });
+}
+
+#[test]
 fn synchronous_tag_replaces_same_app_only() {
     run(async {
         let rig = Rig::new().await;

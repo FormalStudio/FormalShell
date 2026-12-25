@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::OwnedValue;
 use zbus::{Connection, interface};
@@ -34,8 +35,10 @@ impl Notifications {
         actions: Vec<String>,
         hints: HashMap<String, OwnedValue>,
         expire_timeout: i32,
+        #[zbus(header)] header: Header<'_>,
     ) -> u32 {
-        let args = NotifyArgs { app_name, app_icon, summary, body, actions, hints, expire_timeout };
+        let sender = header.sender().map(ToString::to_string).unwrap_or_default();
+        let args = NotifyArgs { sender, app_name, app_icon, summary, body, actions, hints, expire_timeout };
         let (n, replaced) = self.shared.state().upsert(replaces_id, args);
         let id = n.id;
         self.shared.emit(if replaced { Event::Replaced(n) } else { Event::Notified(n) });

@@ -27,6 +27,9 @@ pub struct Action {
 #[derive(Debug)]
 pub struct Notification {
     pub id: u32,
+    /// The unique bus name of the connection that sent it. A replace comes
+    /// from whoever sent that.
+    pub sender: String,
     pub app_name: String,
     pub app_icon: String,
     pub summary: String,
@@ -53,6 +56,7 @@ pub struct Notification {
 }
 
 pub(crate) struct NotifyArgs {
+    pub sender: String,
     pub app_name: String,
     pub app_icon: String,
     pub summary: String,
@@ -125,7 +129,7 @@ fn image_from_hints(hints: &HashMap<String, OwnedValue>) -> Option<Image> {
 
 impl Notification {
     pub(crate) fn from_args(id: u32, args: NotifyArgs) -> Self {
-        let NotifyArgs { app_name, app_icon, summary, body, actions, mut hints, expire_timeout } = args;
+        let NotifyArgs { sender, app_name, app_icon, summary, body, actions, mut hints, expire_timeout } = args;
         let image = image_from_hints(&hints);
         for name in ["image-data", "image_data", "icon_data"] {
             hints.remove(name);
@@ -143,6 +147,7 @@ impl Notification {
 
         Notification {
             id,
+            sender,
             app_name,
             app_icon,
             summary,
