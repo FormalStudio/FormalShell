@@ -20,7 +20,7 @@ pub struct Action {
     pub label: String,
 }
 
-/// How many bytes an action set has at most. The server keeps the keys for as
+/// How many bytes an action set takes at most, empty strings included. The server keeps the keys for as
 /// long as the notification is there.
 const ACTIONS: usize = 64 * 1024;
 /// The same for an app's name with its synchronous tag.
@@ -137,7 +137,8 @@ impl Notification {
 
         // An odd-length list is a malformed action set, dropped whole like one
         // that is larger than any set of buttons.
-        let is_sane = actions.len() % 2 == 0 && actions.iter().map(String::len).sum::<usize>() <= ACTIONS;
+        let large = |text: &String| size_of::<String>() + text.len();
+        let is_sane = actions.len() % 2 == 0 && actions.iter().map(large).sum::<usize>() <= ACTIONS;
         let actions = if is_sane {
             actions.chunks(2).map(|p| Action { key: p[0].clone(), label: p[1].clone() }).collect()
         } else {

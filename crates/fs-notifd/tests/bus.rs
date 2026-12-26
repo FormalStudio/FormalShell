@@ -239,6 +239,8 @@ fn an_action_set_that_nobody_could_read_is_dropped() {
         let long = "k".repeat(100_000);
         p.notify("a", 0, "", "s", "", &[&long, "Label"], hints(vec![]), 0).await.unwrap();
         assert!(notified(&rig.events).await.actions.is_empty());
+        p.notify("a", 0, "", "s", "", &[""; 10_000], hints(vec![]), 0).await.unwrap();
+        assert!(notified(&rig.events).await.actions.is_empty());
         let tag = hints(vec![("x-canonical-private-synchronous", Value::from(&*long))]);
         p.notify("a", 0, "", "s", "", &[], tag, 0).await.unwrap();
         assert!(notified(&rig.events).await.synchronous.is_none());
