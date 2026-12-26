@@ -5,7 +5,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use async_channel::Receiver;
-use fs_notifd::{CloseReason, Error, Event, Identity, Image, Server, Urgency};
+use fs_notifd::{CloseReason, Error, Event, Identity, Image, Live, Server, Urgency};
 use futures_lite::StreamExt;
 use zbus::connection::Builder;
 use zbus::zvariant::Value;
@@ -136,14 +136,14 @@ async fn quiet<T>(f: impl Future<Output = T>) -> bool {
     .await
 }
 
-async fn notified(events: &Receiver<Event>) -> std::sync::Arc<fs_notifd::Notification> {
+async fn notified(events: &Receiver<Event>) -> Box<fs_notifd::Notification> {
     match within(events.recv()).await.unwrap() {
         Event::Notified(n) => n,
         other => panic!("expected Notified, got {other:?}"),
     }
 }
 
-async fn replaced(events: &Receiver<Event>) -> std::sync::Arc<fs_notifd::Notification> {
+async fn replaced(events: &Receiver<Event>) -> Box<fs_notifd::Notification> {
     match within(events.recv()).await.unwrap() {
         Event::Replaced(n) => n,
         other => panic!("expected Replaced, got {other:?}"),
@@ -211,7 +211,6 @@ fn notify_send_shaped_call() {
         assert_eq!(n.expire_timeout, -1);
         assert_eq!(n.actions.len(), 2);
         assert_eq!((n.actions[1].key.as_str(), n.actions[1].label.as_str()), ("mute", "Mute"));
-        assert!(n.hints.contains_key("x-custom"));
         assert_eq!(n.value.map(|v| v.rounded()), Some(100));
 
         let id2 = p.notify("a", 0, "", "s", "", &[], hints(vec![]), 0).await.unwrap();
@@ -219,7 +218,7 @@ fn notify_send_shaped_call() {
         let n2 = notified(&rig.events).await;
         assert_eq!(n2.urgency, Urgency::Normal);
         assert!(n2.category.is_none() && n2.image.is_none() && n2.value.is_none());
-        assert_eq!(rig.server.notifications().len(), 2);
+        assert_eq!(rig.server.live().len(), 2);
     });
 }
 
@@ -229,6 +228,46 @@ fn odd_action_list_is_dropped() {
         let rig = Rig::new().await;
         rig.proxy().await.notify("a", 0, "", "s", "", &["only-key"], hints(vec![]), 0).await.unwrap();
         assert!(notified(&rig.events).await.actions.is_empty());
+    });
+}
+
+#[test]
+fn an_action_set_that_nobody_could_read_is_dropped() {
+    run(async {
+        let rig = Rig::new().await;
+        let p = rig.proxy().await;
+        let long = "k".repeat(100_000);
+        p.notify("a", 0, "", "s", "", &[&long, "Label"], hints(vec![]), 0).await.unwrap();
+        assert!(notified(&rig.events).await.actions.is_empty());
+        let tag = hints(vec![("x-canonical-private-synchronous", Value::from(&*long))]);
+        p.notify("a", 0, "", "s", "", &[], tag, 0).await.unwrap();
+        assert!(notified(&rig.events).await.synchronous.is_none());
+        assert!(rig.server.live().iter().all(|n| n.actions.is_empty() && n.synchronous.is_none()));
+    });
+}
+
+/// The server keeps what it needs to answer, and no picture or text.
+#[test]
+fn a_notification_is_the_owners_alone() {
+    run(async {
+        let rig = Rig::new().await;
+        let p = rig.proxy().await;
+        let picture = hints(vec![
+            ("image-data", pixels(1, 1, 3, false, vec![1, 2, 3])),
+            ("resident", Value::from(true)),
+            ("x-canonical-private-synchronous", Value::from("volume")),
+        ]);
+        let id = p.notify("a", 0, "", "title", "body", &["k", "K"], picture, 0).await.unwrap();
+        let n = notified(&rig.events).await;
+        assert!(matches!(n.image, Some(Image::Data(_))));
+        let live = Live {
+            id,
+            sender: n.sender.clone(),
+            actions: vec!["k".into()],
+            resident: true,
+            synchronous: Some(("a".into(), "volume".into())),
+        };
+        assert_eq!(rig.server.live(), [live]);
     });
 }
 
@@ -244,8 +283,8 @@ fn replaces_id_updates_in_place() {
         assert_eq!(again, id);
         let n = replaced(&rig.events).await;
         assert_eq!((n.id, n.summary.as_str(), n.actions.len()), (id, "Song B", 1));
-        assert_eq!(rig.server.notifications().len(), 1);
-        assert_eq!(rig.server.get(id).unwrap().summary, "Song B");
+        assert_eq!(rig.server.live().len(), 1);
+        assert_eq!(rig.server.get(id).unwrap().actions, ["k"]);
 
         // An id that is no longer live is not reused.
         let stale = p.notify("app", 99, "", "new", "", &[], hints(vec![]), 0).await.unwrap();
@@ -318,7 +357,7 @@ fn close_reasons() {
         p.close_notification(c).await.unwrap();
         assert!(quiet(closed.next()).await);
         assert!(quiet(rig.events.recv()).await);
-        assert!(rig.server.notifications().is_empty());
+        assert!(rig.server.live().is_empty());
     });
 }
 
@@ -394,7 +433,6 @@ fn image_hints() {
         let Some(Image::Data(d)) = &n.image else { panic!("{:?}", n.image) };
         assert_eq!((d.width, d.height), (2, 2));
         assert_eq!(d.rgba, [1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255]);
-        assert!(!n.hints.contains_key("image-data"));
 
         let n = send(vec![("image_data", pixels(1, 1, 4, true, vec![9, 8, 7, 6]))]).await;
         assert_eq!(n.image, Some(Image::Data(fs_notifd::ImageData { width: 1, height: 1, rgba: vec![9, 8, 7, 6] })));

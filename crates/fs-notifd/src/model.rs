@@ -20,10 +20,14 @@ pub struct Action {
     pub label: String,
 }
 
-/// One live notification as the sender last described it.
-///
-/// The raw image hints are decoded into `image` and dropped from `hints`,
-/// so a replace never keeps a large pixel buffer twice.
+/// How many bytes an action set has at most. The server keeps the keys for as
+/// long as the notification is there.
+const ACTIONS: usize = 64 * 1024;
+/// The same for an app's name with its synchronous tag.
+const TAG: usize = 4 * 1024;
+
+/// One notification as the sender described it. Of the hints there is only
+/// what has a field here: an app can put anything into the others.
 #[derive(Debug)]
 pub struct Notification {
     pub id: u32,
@@ -52,7 +56,6 @@ pub struct Notification {
     pub sound_file: Option<String>,
     pub sound_name: Option<String>,
     pub suppress_sound: bool,
-    pub hints: HashMap<String, OwnedValue>,
 }
 
 pub(crate) struct NotifyArgs {
@@ -129,14 +132,13 @@ fn image_from_hints(hints: &HashMap<String, OwnedValue>) -> Option<Image> {
 
 impl Notification {
     pub(crate) fn from_args(id: u32, args: NotifyArgs) -> Self {
-        let NotifyArgs { sender, app_name, app_icon, summary, body, actions, mut hints, expire_timeout } = args;
+        let NotifyArgs { sender, app_name, app_icon, summary, body, actions, hints, expire_timeout } = args;
         let image = image_from_hints(&hints);
-        for name in ["image-data", "image_data", "icon_data"] {
-            hints.remove(name);
-        }
 
-        // An odd-length list is a malformed action set, dropped whole.
-        let actions = if actions.len() % 2 == 0 {
+        // An odd-length list is a malformed action set, dropped whole like one
+        // that is larger than any set of buttons.
+        let is_sane = actions.len() % 2 == 0 && actions.iter().map(String::len).sum::<usize>() <= ACTIONS;
+        let actions = if is_sane {
             actions.chunks(2).map(|p| Action { key: p[0].clone(), label: p[1].clone() }).collect()
         } else {
             Vec::new()
@@ -144,6 +146,7 @@ impl Notification {
 
         let get_str = |k: &str| hints.get(k).and_then(as_str).map(str::to_owned);
         let flag = |k: &str| hints.get(k).is_some_and(as_bool);
+        let synchronous = get_str("x-canonical-private-synchronous").filter(|tag| tag.len() + app_name.len() <= TAG);
 
         Notification {
             id,
@@ -161,12 +164,11 @@ impl Notification {
             resident: flag("resident"),
             action_icons: flag("action-icons"),
             expire_timeout,
-            synchronous: get_str("x-canonical-private-synchronous"),
+            synchronous,
             value: hints.get("value").and_then(percent_of),
             sound_file: get_str("sound-file"),
             sound_name: get_str("sound-name"),
             suppress_sound: flag("suppress-sound"),
-            hints,
         }
     }
 }
