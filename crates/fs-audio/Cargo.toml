@@ -7,13 +7,14 @@ publish = false
 [features]
 # The PipeWire client links libpipewire through bindgen, which neither the mac
 # nor the pure-crate test derivation carries; the model builds everywhere.
-pipewire = ["dep:pipewire", "dep:async-channel"]
+pipewire = ["dep:pipewire", "dep:async-channel", "dep:tracing"]
 
 [dependencies]
 async-channel = { version = "2.5", optional = true }
 fs-types = { path = "../fs-types" }
 pipewire = { version = "0.10.1", optional = true }
 serde_json = "1"
+tracing = { version = "0.1", optional = true }
 
 [[example]]
 name = "fs-audio-probe"

@@ -1139,6 +1139,7 @@ dependencies = [
  "fs-types",
  "pipewire",
  "serde_json",
+ "tracing",
 ]
 
 [[package]]

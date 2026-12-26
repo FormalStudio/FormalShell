@@ -7,7 +7,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
-use std::io::Cursor;
+use std::io::{Cursor, ErrorKind};
 use std::rc::{Rc, Weak};
 use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
 use std::thread::JoinHandle;
@@ -153,10 +153,14 @@ fn session(
         .error({
             let main_loop = main_loop.downgrade();
             let end = end.clone();
-            move |id, _seq, _res, _message| {
-                if id == PW_ID_CORE
-                    && let Some(main_loop) = main_loop.upgrade()
-                {
+            move |id, _seq, res, message| {
+                if id != PW_ID_CORE {
+                    return;
+                }
+                // "unknown resource": a call on an object that went while the call was on its way. The connection stays.
+                if std::io::Error::from_raw_os_error(-res).kind() == ErrorKind::NotFound {
+                    tracing::debug!("PipeWire: {message}");
+                } else if let Some(main_loop) = main_loop.upgrade() {
                     end.set(End::Lost);
                     main_loop.quit();
                 }
