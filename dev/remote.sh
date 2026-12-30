@@ -12,7 +12,7 @@
 # tarballs and the hosts' packages still build on g815 only.
 #
 # Every run is one of the slot users on g815, fstest0 to fstest7
-# (hosts/g815/rig.star of the owner's fspec spec, FormalSnake/dotfiles). A
+# (hosts/g815/rig.star of the owner's fspec spec, FormalSnake/spec). A
 # slot user is not the owner: its own uid, runtime dir, session bus and
 # systemd user manager, no access to the live session's Wayland socket, the
 # cards or the input devices. Its manager runs a headless labwc on the Intel

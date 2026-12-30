@@ -777,7 +777,7 @@ committed outputs as JSON, which `dev/remote.sh`, `dev/vm.sh` and
   from the launcher for real under `layout: sidebar`: Install mode, "firefox"
   typed, Down to `zypper:MozillaFirefox` and Return on real keys, the
   guest's fspec running `app install --detach` against a clone of the
-  owner's public spec whose upstream is a bare copy in the guest. The
+  owner's spec whose upstream is a bare copy in the guest. The
   install's group running with the Activity card under notifications
   (photographed), then succeeded, the pushed commit authored `fspec
   <fspec@fstestvm<n>>` (the guest has no git identity), and a root search
@@ -2014,7 +2014,7 @@ has Wayland, so every build, check and smoke run happens on g815 through
 `dev/remote.sh` (the verification loop above). g815 is the one Linux host
 (e1504g was retired on 2026-12-05). It runs CachyOS, managed by fspec
 (FormalSpec); the owner's spec is `~/.config/formalspec`
-(FormalSnake/dotfiles, branch `main`). It is reachable over ssh with
+(FormalSnake/spec, branch `main`). It is reachable over ssh with
 passwordless sudo.
 
 The rig lives in that spec: `hosts/g815/rig.star` declares the slot users

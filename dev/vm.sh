@@ -2,7 +2,7 @@
 # The VM rig: the runs a g815 slot user cannot take, on the fstestvm guests.
 #
 # fstestvm0 to fstestvm3 are openSUSE Tumbleweed VMs on g815, declared in the
-# owner's fspec spec (FormalSnake/dotfiles, hosts/fstestvm) and driven by
+# owner's fspec spec (FormalSnake/spec, hosts/fstestvm) and driven by
 # `fspec vm` (FormalSpec's docs/formalshell-vm-rig.md). Each has a system bus
 # of its own with NetworkManager against two hostapd radios, BlueZ with no
 # controller, UPower, polkit, logind, PAM (`formalshell-lock`, password
@@ -164,6 +164,16 @@ case "$verb" in
     exit "$status"
     ;;
   smoke)
+    case " $* " in
+      *" --firefox-install "*)
+        # That leg commits to a copy of the spec, and the guest cannot fetch
+        # the private repo itself.
+        seed=$(mktemp -d)
+        git clone -q --bare --depth 1 "file://$spec" "$seed/spec.git"
+        rsync -a --delete -e "ssh ${rig_ssh_opts[*]}" "$seed/spec.git/" "$vm:$rig_remote_dir/artifacts/spec-seed.git/"
+        rm -rf "$seed"
+        ;;
+    esac
     out_file=$(mktemp)
     status=0
     guest_ssh "cd ~/$rig_remote_dir && $(rig_forward_env FS_CPU_QUOTA FS_CPU_QUOTA_PERIOD FS_SMOKE_SCALE)FS_RESULT=$rig_vm_result exec ./dev/smoke.sh $*" > "$out_file" 2>&1 || status=$?

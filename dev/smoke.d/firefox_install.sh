@@ -3,7 +3,7 @@
 # --firefox-install: Firefox installed from the launcher for real, the way
 # Pond does it, under `layout: sidebar`. The guest's fspec runs a real
 # `fspec app install zypper:MozillaFirefox --detach` against a checkout of
-# the owner's public spec (FormalSnake/dotfiles) cloned from a bare copy in
+# the owner's spec (FormalSnake/spec) cloned from a bare copy in
 # the guest, so the commit is pushed there and never to GitHub, and the
 # guest's own git has no identity, so the commit is fspec's own. The apply
 # runs zypper over the network; the overlay drops all of it at the end.
@@ -29,18 +29,10 @@ leg_firefox_install_fixture() {
   settings_pin '.layout = "sidebar"'
   mkdir -p "$fi_dir"
   rm -rf "$fi_dir/upstream.git" "$fi_dir/spec"
-  # A stalled transfer has hung a clone for over an hour and a cut one has
-  # left a pack git could not index: each try is bounded, a slow link
-  # aborts, and a second try starts clean.
-  local try cloned="" err=""
-  for try in 1 2; do
-    rm -rf "$fi_dir/upstream.git"
-    err=$(timeout 300 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 \
-      clone -q --bare https://github.com/FormalSnake/dotfiles "$fi_dir/upstream.git" 2>&1) && { cloned=1; break; }
-    err="try $try exited $? (124 is the 300s bound): $err"
-    echo "--firefox-install: $err" >&2
-  done
-  [ -n "$cloned" ] || { echo "SMOKE_FAIL: --firefox-install: could not clone the spec from GitHub: $err" >&2; exit 1; }
+  # The spec is private and the guest has no GitHub login: dev/vm.sh copies
+  # the rig host's checkout into artifacts/spec-seed.git before the run.
+  git clone -q --bare artifacts/spec-seed.git "$fi_dir/upstream.git" \
+    || { echo "SMOKE_FAIL: --firefox-install: no copy of the spec in artifacts/spec-seed.git" >&2; exit 1; }
   git clone -q "$fi_dir/upstream.git" "$fi_dir/spec" \
     || { echo "SMOKE_FAIL: --firefox-install: could not check the spec out of its bare copy" >&2; exit 1; }
   export FSPEC_SPEC="$fi_dir/spec"
